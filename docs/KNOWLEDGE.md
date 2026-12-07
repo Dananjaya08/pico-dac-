@@ -210,12 +210,14 @@ bersumber dari instruksi pengguna tanggal 2026-12-07.
    L432–468, L473–488. **Status: TERBUKTI DARI KODE** pada sumber ESP32-S3;
    belum diverifikasi pada RP2350.
 
-3. **Keputusan arah produk.** Rencana pengguna: sinkronisasi dengan nomor
-   revisi konfigurasi (`rev`) dan `get_status`; ACK yang menggemakan nilai;
-   paritas profil OLED dan app; UX OLED baru (UP/DOWN volume di home, preset
-   dipindah ke menu); serta UI app bergaya FiiO Control.
-   Sumber: keputusan pengguna, 2026-12-07. **Status:
-   KEPUTUSAN/RENCANA, belum ada desain terverifikasi dan belum dikerjakan.**
+3. **Arah produk dan usulan mekanisme.** Arah dari pengguna: sinkronisasi,
+   paritas profil OLED dan app, UX OLED baru (UP/DOWN volume di home, preset
+   dipindah ke menu), serta UI app bergaya FiiO Control. Mekanisme nomor revisi
+   konfigurasi (`rev`), `get_status`, dan ACK yang menggemakan nilai adalah
+   usulan asisten AI (Claude), belum diputuskan pengguna.
+   Sumber: arah produk dari pengguna dan usulan asisten AI (Claude), sesi
+   perencanaan 2026-12-07. **Status: KEPUTUSAN/RENCANA, belum ada desain
+   terverifikasi dan belum dikerjakan.**
 
 4. **Volume host melalui HID Consumer Control.** Ide menggunakan Volume
    Up/Down/Mute dari OLED agar host mengubah volumenya sendiri. Di ESP32-S3
@@ -227,7 +229,7 @@ bersumber dari instruksi pengguna tanggal 2026-12-07.
 5. **Penemuan port COM Windows.** `Win32_PnPEntity.DeviceID` adalah ID
    perangkat, bukan nama port. Kode mengambil ID CDC dari `PNPDeviceID` dan
    mengekstrak `COMn` dari properti `Name` menggunakan regex
-   `\((COM\d+)\)`.    Sumber: commit app `7168ec2`, lalu
+   `\((COM\d+)\)`. Sumber: commit app `7168ec2`, lalu
    `feature/windows-app` @ `21277b7`,
    `windows-app/HifiDac.Control/Transport/SerialPortCatalog.cs` L11–19,
    L26–54. **Status: PERBAIKAN TERBUILD dan lulus tes unit menurut catatan
@@ -239,9 +241,10 @@ bersumber dari instruksi pengguna tanggal 2026-12-07.
    16 MB, Type-C, USB 1.1 device/host, 26 GPIO, 12 state machine PIO, regulator
    DC-DC MP28164, header baterai, tombol BOOT/RESET, titik debug, serta
    kompatibilitas add-on modul Pico. Sumber: [halaman produk Waveshare](https://www.waveshare.com/rp2350-plus.htm),
-   dilaporkan dibaca 2026-12-06. Pengambilan ulang halaman pada 2026-12-07
-   gagal dengan HTTP 403. **Status: SPESIFIKASI PRODUSEN; pinout dan wiring
-   TIDAK TERVERIFIKASI.** Tidak ada pengujian fisik board dalam pekerjaan ini.
+   dibaca oleh asisten AI (bukan Copilot) pada 2026-12-06. Copilot tidak dapat
+   memverifikasi ulang karena HTTP 403. **Status: SPESIFIKASI PRODUSEN; pinout
+   dan wiring TIDAK TERVERIFIKASI.** Tidak ada pengujian fisik board dalam
+   pekerjaan ini.
 
 7. **Risiko yang perlu diteliti.** Kemungkinan derau DC-DC terhadap PCM5102A;
    board tidak memiliki jembatan USB-UART sehingga log mungkin memerlukan
@@ -249,11 +252,13 @@ bersumber dari instruksi pengguna tanggal 2026-12-07.
    BOOTSEL melalui antarmuka reset Pico SDK; PIO I2S biasanya memerlukan pin
    BCK dan LRCK berurutan; overclock di atas 150 MHz berada di luar spesifikasi.
    Mulai dari 150 MHz dan, jika diuji, naik bertahap hanya dengan telemetri.
-   Sumber: analisis/permintaan pengguna, 2026-12-07. **Status:
+   Sumber: saran asisten AI (Claude) dalam sesi perencanaan, 2026-12-07.
+   **Status:
    HIPOTESIS/RISIKO, belum diuji.** Tidak ada klaim wiring atau performa board.
 
 8. **Opsi debug dengan board lama.** Saran memakai board ESP32-S3 lama sebagai
    adapter USB-UART: tahan EN ke GND, sambungkan TX/RX ke UART RP2350 dengan
    ground bersama, dan tukar TX/RX bila tidak ada keluaran. Sebelum mencoba,
    verifikasi level tegangan dan sambungan board yang digunakan.
-   Sumber: saran pengguna, 2026-12-07. **Status: SARAN, belum dicoba.**
+   Sumber: saran asisten AI (Claude) dalam sesi perencanaan, 2026-12-07.
+   **Status: SARAN, belum dicoba.**
