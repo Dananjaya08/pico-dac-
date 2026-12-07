@@ -1,30 +1,405 @@
 # Rencana Riset Port RP2350
 
-**Status: stub.** Riset port belum dikerjakan. Tidak ada keputusan
-implementasi, build, atau verifikasi perangkat yang dapat disimpulkan dari
-dokumen ini. Pinout dan wiring board belum terverifikasi.
+**Status: rencana dokumen, bukan implementasi.** Disusun 2026-12-07.
+Tidak ada firmware yang dibuat, tidak ada build, dan tidak ada pengujian
+perangkat. Klaim spesifikasi chip merujuk ke dokumentasi resmi Raspberry Pi;
+dukungan board SDK tidak membuktikan pinout atau wiring fisik board. Jangan
+menganggap bagian usulan sebagai keputusan implementasi.
 
-## Pertanyaan riset
+## 1. Toolchain dan target board
 
-Setiap tahap di bawah **belum dikerjakan**:
+- Rilis stabil Pico SDK terbaru yang dapat diverifikasi saat riset ini adalah
+  **2.3.1** (rilis 2026-09-04) [R1]. Dokumentasi resmi SDK menampilkan
+  Release 2.3.1 dan mengarahkan pengguna Windows ke ekstensi Raspberry Pi Pico
+  untuk VS Code [R2].
+- Pico SDK 2.3.1 memuat board definition
+  `waveshare_rp2350_plus_16mb`; header menyetel varian `PICO_RP2350A` dan
+  ukuran flash 16 MiB. Nama target CMake yang direncanakan:
+  `PICO_BOARD=waveshare_rp2350_plus_16mb` [R3]. Ini adalah konfigurasi SDK,
+  bukan verifikasi bahwa pin header board fisik sudah sesuai.
+- Panduan Windows: pasang VS Code dan ekstensi resmi Raspberry Pi Pico,
+  pilih SDK 2.3.1 serta toolchain yang dikelola ekstensi, lalu buat proyek
+  C/C++ dengan target `waveshare_rp2350_plus_16mb`. Ekstensi mengelola SDK,
+  compiler, CMake, dan Ninja; README ekstensi menyatakan Windows 10/11
+  didukung, tetapi juga memberi catatan bahwa ekstensi masih dalam
+  pengembangan [R2][R4]. Jangan menganggap versi tool lain yang dipasang
+  ekstensi sebagai pin proyek tanpa mencatatnya.
+- Alternatif konfigurasi CMake untuk proyek yang kelak memiliki `CMakeLists.txt`:
 
-1. Verifikasi dokumen produsen dan board fisik, termasuk jalur daya, USB,
-   debug, dan pinout.
-2. Pilih versi Pico SDK dan stack USB; verifikasi dukungan UAC2 + CDC,
-   endpoint, host yang dituju, dan batas controller.
-3. Tetapkan format audio awal hanya setelah kebutuhan produk dan batas USB
-   dipahami; jangan mengubah descriptor/PID tanpa persetujuan.
-4. Riset PIO I2S, DMA, clock, urutan pin BCK/LRCK, dan koneksi PCM5102A.
-5. Rancang buffer serta alur dua core; ukur penerimaan USB, underrun, dan
-   beban DSP pada perangkat.
-6. Riset penyimpanan preset, jalur console, dan opsi reset/BOOTSEL.
-7. Tentukan rencana tes host serta pencatatan hasil yang membedakan build,
-   verifikasi perangkat, laporan pengguna, dan hipotesis.
+  ```powershell
+  cmake -S . -B build -G Ninja -DPICO_BOARD=waveshare_rp2350_plus_16mb
+  cmake --build build
+  ```
 
-## Batas
+  Belum dijalankan; saat ini repo Pico DAC masih dokumentasi.
+- TinyUSB **0.21.0** adalah rilis upstream terbaru yang terverifikasi
+  (2026-06-30) [R5]. Catatan rilis Pico SDK 2.3.1 menyatakan TinyUSB bawaan
+  tidak diperbarui pada rilis tersebut dan menyebut `PICO_TINYUSB_PATH` untuk
+  menggunakan salinan upstream [R1]. Karena itu, versi TinyUSB yang benar-benar
+  dipakai harus dipilih dan dikunci terpisah; jangan mengasumsikan SDK 2.3.1
+  sudah menyertakan 0.21.0.
+- Target prosesor yang direncanakan adalah ARM Cortex-M33, bukan Hazard3.
+  Dokumentasi Raspberry Pi menyebut pilihan arsitektur RP2350 sebagai dual-core
+  Arm Cortex-M33 atau dual-core Hazard3 RISC-V; frekuensi sampai 150 MHz,
+  SRAM 520 kB, USB 1.1, dan 12 state machine PIO [R6]. Operasi port harus
+  memilih konfigurasi M33 secara eksplisit dan mencatat konfigurasi toolchain.
 
-- Jangan menganggap pinout atau wiring dari board lain berlaku untuk
-  RP2350-Plus.
-- Jangan menyatakan target USB/audio berfungsi sebelum ada bukti perangkat.
-- Perubahan descriptor, PID, ukuran paket/FIFO, timing I2S, atau format CDC
-  memerlukan persetujuan pengguna.
+## 2. USB: UAC2, CDC-ACM, HID, endpoint, dan DPRAM
+
+RP2350 memiliki USB 1.1 controller/PHY dengan dukungan device dan host [R6].
+Rencana perangkat adalah USB device full-speed dengan UAC2 speaker, CDC-ACM
+untuk protokol kontrol, dan antarmuka HID Consumer Control opsional. TinyUSB
+menyediakan driver UAC1/UAC2, CDC, dan HID; UAC2 + CDC juga memiliki contoh
+komposit [R7][R8]. Usage Consumer Control untuk Volume Up/Down/Mute harus
+mengikuti HID Usage Tables dan dites per host [R17].
+
+### Sinkronisasi audio
+
+- Pilihan awal yang disarankan untuk DAC dengan clock I2S lokal adalah **UAC2
+  asynchronous sink dengan explicit feedback endpoint**. Endpoint feedback
+  memberi host laju sampel yang diterima sink; TinyUSB menjelaskan UAC2 memakai
+  nilai feedback 16.16 empat byte dan menyediakan contoh speaker dengan
+  feedback berbasis level FIFO [R7][R8].
+- Mode adaptive mengharuskan sink menyesuaikan laju penerimaan/clock audio ke
+  laju host. Untuk I2S yang berjalan dari clock sistem lokal, asynchronous +
+  feedback lebih cocok sebagai hipotesis awal daripada mengubah clock I2S agar
+  mengikuti host. Algoritma feedback dan kestabilan FIFO tetap perlu diuji.
+- Contoh TinyUSB `uac2_speaker_fb` saat ini menampilkan UAC1 pada full-speed
+  dan UAC2 pada high-speed, serta hanya 16-bit. Dokumentasi driver menyatakan
+  dukungan UAC2 secara umum, tetapi contoh itu **bukan bukti** bahwa kombinasi
+  UAC2 full-speed, PCM24, semua rate, dan board ini sudah teruji [R7][R8].
+  Descriptor yang akan dipakai harus dibuktikan dengan enumerasi host sebelum
+  klaim dukungan dibuat.
+
+### Paket PCM24 dan anggaran endpoint
+
+Asumsi perhitungan: stereo, PCM packed 24-bit (3 byte per kanal), satu frame
+USB full-speed per 1 ms; setiap paket memuat jumlah frame bulat dan endpoint
+isochronous full-speed dibatasi 1023 byte per frame oleh USB 2.0 [R9].
+
+| Rate | Frame audio rata-rata per ms | Paket yang bergantian | Ukuran paket maksimum |
+|---:|---:|---:|---:|
+| 44.1 kHz | 44.1 | 44 / 45 frame | 270 byte |
+| 48 kHz | 48 | 48 frame | 288 byte |
+| 88.2 kHz | 88.2 | 88 / 89 frame | 534 byte |
+| 96 kHz | 96 | 96 frame | 576 byte |
+
+Rumus: `rate * 6 byte / 1000`; contoh 96 kHz = `96 * 6 = 576 byte/ms`.
+Keempat ukuran maksimum berada di bawah 1023 byte. Ini hanya hitungan payload;
+enumerasi, bandwidth gabungan, timing host, descriptor, dan implementasi TinyUSB
+belum diuji.
+
+Pemetaan endpoint **konseptual** berikut memberi gambaran jumlah dan payload,
+bukan descriptor final:
+
+| Endpoint | Arah dan fungsi | Maksimum asumsi |
+|---|---|---:|
+| EP0 | Control IN + OUT | 64 + 64 byte |
+| EP1 | CDC bulk IN + OUT | 64 + 64 byte |
+| EP2 | Notifikasi CDC IN | 8 byte |
+| EP3 | UAC2 audio isochronous OUT | 576 byte |
+| EP4 | UAC2 explicit feedback IN | 4 byte |
+| EP5 | HID Consumer Control interrupt IN | 8 byte |
+| **Total payload** | 5 nomor endpoint nonzero; 6 arah nonzero | **852 byte** |
+
+Pico SDK 2.3.1 mendefinisikan `USB_DPRAM_SIZE` sebagai 4096 byte dan
+`USB_DPRAM_MAX` default ke ukuran itu [R10]. Angka 852 byte adalah jumlah
+payload satu buffer per arah. Jika audio OUT memakai dua buffer,
+tambahkan 576 byte sehingga payload menjadi 1428 byte dan sisa aritmetis
+2668 byte. Angka ini **bukan** hasil alokasi driver: pembulatan/alignment,
+control words, strategi buffering DCD, dan kebutuhan endpoint lain belum
+dihitung. Ukur penggunaan DPRAM dari implementasi dan pastikan batas 4 KiB
+sebelum menambah endpoint. FIFO audio TinyUSB adalah buffer software terpisah
+yang juga memakai SRAM; ukur dan tetapkan ukurannya terpisah [R7].
+
+CDC memerlukan pasangan bulk IN/OUT dan endpoint notifikasi; HID Consumer
+Control menambah antarmuka serta interrupt IN. Jumlah dan alamat endpoint
+tersebut hanya rancangan awal dan harus dicocokkan dengan DCD RP2350/TinyUSB
+yang dipilih. Gunakan descriptor PCM24 dan PID hanya setelah persetujuan
+pengguna. Perubahan descriptor, PID, ukuran paket/FIFO, timing I2S, dan format
+JSON CDC tetap memerlukan persetujuan.
+
+## 3. I2S PIO ke PCM5102A
+
+- Gunakan PIO untuk mengirim data I2S secara deterministik; BCK dan LRCK
+  direncanakan pada dua GPIO **berurutan** agar dapat dikendalikan dari
+  side-set yang sama. DATA memakai GPIO tersendiri. RP2350 PIO mendukung
+  program state machine, pemetaan GPIO fleksibel, DMA, dan pembagi clock
+  pecahan 16.8 [R11].
+- Mode clock yang diusulkan: stereo I2S dengan slot 32-bit yang membawa 24 bit
+  valid, sehingga `BCK = 64 * Fs`. Ini asumsi desain, bukan hasil validasi pada
+  PCM5102A breakout. BCK teoretisnya 2.8224, 3.072, 5.6448, dan 6.144 MHz untuk
+  44.1, 48, 88.2, dan 96 kHz.
+- PCM5102A memiliki PLL internal yang menghasilkan SCK dengan referensi BCK;
+  TI menyebut penggunaan 3-wire I2S tanpa system clock eksternal [R12]. Rencana
+  adalah tidak mengirim MCLK eksternal. Hubungkan pin SCK ke GND hanya setelah
+  memastikan strap/mode pada datasheet PCM5102A Rev. C serta skematik modul
+  yang dipakai; modul fisik belum diperiksa.
+- Calon clock sistem yang bersih secara aritmetis: **135.4752 MHz** untuk
+  keluarga 44.1 kHz (`2.8224 MHz * 48`) dan **147.456 MHz** untuk keluarga
+  48 kHz (`3.072 MHz * 48`). Keduanya di bawah batas spesifikasi 150 MHz.
+  Jika program PIO menghasilkan satu periode BCK dalam dua siklus state
+  machine, pembagi 24 cocok untuk 44.1/48 kHz dan 12 untuk 88.2/96 kHz.
+  Bilangan ini berubah jika instruksi PIO per bit berbeda; konfigurasi PLL,
+  sumber clock, pembagi final, dan akurasi harus dibuktikan dengan pengukuran.
+- Pembagi PIO pecahan menghasilkan pembagian rata-rata melalui bit pecahan;
+  kemungkinan jitter periodik pada tepi BCK perlu diukur dengan logic analyzer
+  atau osiloskop. Bandingkan jitter untuk `clk_sys` 150 MHz dengan calon clock
+  integer tadi; jangan menyebut clock candidate sebagai pilihan final tanpa
+  pengukuran.
+- Drift sekitar 25 ppm hanya **dilaporkan pada ESP32-S3** dan bukan karakteristik
+  yang boleh diasumsikan pada RP2350. Ukur rasio clock I2S terhadap USB/SOF,
+  perubahan fill FIFO, dan feedback yang dikirim; korelasikan dengan
+  underrun/overrun [L1].
+
+## 4. DSP, dua core, dan konkurensi
+
+Algoritma biquad float dapat dipertahankan sebagai konsep portabel; optimasi
+`esp-dsp` SIMD dan sinkronisasi `portMUX` adalah implementasi ESP lama, bukan
+pilihan untuk target ini [L2]. Kandidat yang perlu dibandingkan:
+
+- **CMSIS-DSP 1.18.0** dengan `arm_biquad_cascade_df2T_f32`: pustaka resmi
+  menyediakan fungsi DSP untuk Cortex-M dan dokumentasinya menyatakan core M33
+  termasuk konfigurasi yang diuji. Integrasi, akurasi numerik, dan kinerja pada
+  build Pico tetap belum diuji [R13].
+- **Biquad float sendiri** dengan state Direct Form II Transposed per kanal
+  dan per band: lebih mudah mengendalikan layout state/crossfade, tetapi harus
+  diuji terhadap vektor referensi di PC dan terhadap CMSIS-DSP.
+
+Estimasi aritmetis berikut sengaja konservatif dalam cakupan tetapi **bukan
+hasil ukur atau prediksi timing**. Asumsi: seluruh 15 band aktif pada kedua
+kanal; satu biquad memerlukan 5 perkalian + 4 penjumlahan per sampel; satu
+operasi floating-point dianggap satu siklus ideal; M33 berjalan pada 150 MHz.
+Satu frame stereo melewati 30 biquad, jadi sekitar **270 operasi/siklus ideal
+per frame stereo**:
+
+| Rate | Satu rantai: operasi/s | Persentase ideal satu core 150 MHz | Dua rantai PEQ saat crossfade |
+|---:|---:|---:|---:|
+| 48 kHz | 12.96 juta | 8.64% | 17.28% |
+| 96 kHz | 25.92 juta | 17.28% | 34.56% |
+
+Perhitungan mengabaikan load/store, loop, konversi PCM24/float, preamp,
+limiter, soundstage, pencampuran crossfade, gangguan cache/flash, IRQ, dan
+waktu tunggu memori. Laju instruksi float nyata juga tidak diasumsikan sama
+dengan satu siklus. Karena itu angka persentase adalah **batas ideal
+aritmetis**, bukan estimasi performa terukur; angka `<25%` dari dokumen lama
+juga bukan hasil ukur [L1].
+
+Pembagian kerja yang diusulkan:
+
+- Core audio: konsumsi buffer, konversi sampel, DSP, dan refill DMA/PIO.
+- Core kontrol: `tud_task()`, CDC, HID, OLED, preset, dan kalkulasi koefisien.
+  Pastikan TinyUSB dipanggil dari konteks yang konsisten; dokumentasinya
+  memperingatkan pemanggilan core USB serentak dari beberapa task memerlukan
+  penguncian yang benar [R14].
+- Kirim konfigurasi DSP lengkap sebagai snapshot immutable melalui antrean
+  single-producer/single-consumer atau double buffer. Core audio mengganti
+  snapshot pada batas blok/frame dan tidak membaca buffer yang sedang ditulis.
+  Jangan menghitung koefisien, mengalokasikan heap, menulis flash, mencetak log,
+  atau menunggu operasi blocking pada jalur audio realtime.
+- Untuk smoothing PEQ, siapkan koefisien dan state rantai baru di luar loop
+  audio, lalu crossfade dua rantai lama/baru dengan ramp terukur. Pertahankan
+  state filter independen selama transisi dan ukur biaya CPU dua rantai.
+  Rencana ini belum diimplementasikan.
+
+## 5. Overclock sebagai eksperimen
+
+150 MHz adalah batas spesifikasi produsen yang dipakai sebagai baseline, bukan
+jaminan board telah diuji [R6]. Jangan menaikkan clock default. Setelah seluruh
+tahap audio/USB stabil pada 150 MHz, eksperimen opsional dapat berjalan
+bertahap **150 -> 200 -> 250 MHz**, satu perubahan per tes, hanya jika ada
+kebutuhan terukur.
+
+Pada setiap tahap catat clock yang benar-benar disetel, temperatur sensor
+internal sebagai tren (bukan pengganti suhu junction terkalibrasi), tegangan
+board jika dapat diukur dengan aman, underrun/overrun, puncak fill FIFO,
+deadline DSP, error/reset USB, dan stabilitas selama tes beban panjang.
+Hentikan segera pada error audio/USB, deadline terlewat, reset, gejala daya
+tidak stabil, atau tren temperatur yang tidak terkendali. Batas temperatur
+aman board dan kemampuan regulator belum terverifikasi; jangan menetapkan
+ambang numerik tanpa datasheet board. 200/250 MHz berada di luar spesifikasi
+150 MHz dan tidak boleh menjadi default.
+
+## 6. Preset, OLED, dan usulan GPIO
+
+Flash RP2350 eksternal perlu dibagi agar sektor preset tidak menimpa firmware.
+Pico SDK menyatakan erase per sektor 4096 byte dan program per halaman
+256 byte; operasi flash tidak aman bila core lain atau ISR masih mengeksekusi
+kode dari XIP tanpa sinkronisasi [R15]. Rencana: reservasi sektor di ujung
+partisi setelah layout firmware ditentukan, simpan record versi + panjang +
+CRC + nomor generasi, gunakan dua sektor bergilir untuk pemulihan saat daya
+terputus, dan simpan hanya atas perintah pengguna saat audio dihentikan atau
+di-mute. Ketahanan/wear dan atomicity harus diuji sebelum dipakai.
+
+OLED I2C beralamat 0x3C dan empat tombol berasal dari implementasi historis
+yang dirujuk dalam [oled_ui.h legacy](../reference/esp32/oled_ui.h#L6);
+itu bukan bukti modul atau jalur board Pico sama. Board definition resmi SDK
+menetapkan default I2C1 SDA=GP6/SCL=GP7, UART0 TX/RX=GP0/GP1, SPI0 GP16-19,
+GP23 sebagai pin mode SMPS, serta GP29 sebagai ADC baterai [R3].
+
+| Sinyal | GPIO kandidat | Dasar / batas |
+|---|---:|---|
+| I2S BCK | GP2 | Kandidat; dipasangkan berurutan dengan LRCK untuk side-set |
+| I2S LRCK | GP3 | Kandidat; bukan pinout terverifikasi |
+| I2S DATA | GP4 | Kandidat, bukan pinout terverifikasi |
+| OLED SDA | GP6 | Default I2C1 board definition SDK [R3] |
+| OLED SCL | GP7 | Default I2C1 board definition SDK [R3] |
+| Tombol UP/DOWN/OK/BACK | GP10/GP11/GP12/GP13 | Kandidat, belum dipetakan pada board header |
+
+Tabel ini hanya usulan nomor GPIO pada chip. Jangan menyambungkan kabel sebelum
+pin header, fungsi pin board, level tegangan, jalur OLED, tombol, dan jalur DAC
+dikonfirmasi dengan tabel pin/skematik Waveshare. Hindari sementara GP0/GP1,
+GP16-19, GP23, dan GP29 karena fungsi board yang tercatat di SDK. Alamat 0x3C
+harus discan/dikonfirmasi pada modul OLED yang sesungguhnya.
+
+## 7. Debug, flash, dan reset ke BOOTSEL
+
+- Board definition menetapkan UART0 TX/RX default GP0/GP1 [R3]. Gunakan
+  USB-UART eksternal dengan level yang sesuai dan ground bersama, atau CDC
+  kedua bila anggaran endpoint/descriptor mengizinkan. Log tidak boleh berasal
+  dari jalur audio realtime.
+- Usulan memakai board ESP32-S3 lama sebagai adapter USB-UART berstatus
+  **saran, belum dicoba**; tahan EN ke GND, sambungkan TX/RX silang dan ground
+  bersama, serta verifikasi level tegangan sebelum menghubungkan [L3].
+- SDK 2.3.1 menyediakan `reset_usb_boot()` melalui ROM [R16]. Ini kandidat
+  untuk permintaan software reboot ke USB boot mode tanpa menekan tombol.
+  Enumerasi boot ROM pada board Waveshare dan dukungan upload UF2 harus diuji;
+  tombol BOOT/RESET board belum diverifikasi secara fisik.
+- SWD adalah opsi debug pada silikon RP2350; ketersediaan pad/konektor dan
+  pinout SWD board ini belum terverifikasi. Jangan menghubungkan probe sebelum
+  memeriksa skematik board.
+
+## 8. Catu daya dan risiko derau
+
+Kemungkinan derau DC-DC MP28164 terhadap output PCM5102A adalah **risiko,
+belum diuji**, bukan temuan pengukuran [L3]. Jangan menyuntikkan catu eksternal
+ke rail sebelum skematik board dan batas arus/tegangan diketahui. Setelah itu,
+bandingkan konfigurasi catu yang disetujui dengan level output, kabel, beban,
+dan sampel digital yang sama; ukur noise/spektrum output analog dan lakukan
+perbandingan dengar tersamar dengan perangkat ESP32-S3 historis. Catat
+konfigurasi catu dan kondisi uji. Perbandingan dengar sendiri tidak
+membuktikan noise rendah atau kesetaraan kualitas.
+
+## 9. Sinkronisasi dan protokol v2
+
+Ini pekerjaan terpisah dari port perangkat keras. Arah paritas profil OLED dan
+app, sinkronisasi keadaan, UX OLED (UP/DOWN untuk volume dan preset di menu),
+serta UI app bergaya FiiO Control adalah keputusan/arah pengguna. Mekanisme
+`rev`, `get_status`, ACK yang menggemakan nilai, serta format perubahan
+protokol v2 adalah usulan asisten AI (Claude), belum diputuskan pengguna [L4].
+HID Consumer Control untuk mengubah volume host dari OLED tetap ide yang belum
+diteliti, bukan keputusan implementasi. Tidak ada perubahan pada perilaku
+protokol lama dalam dokumen ini. Setiap spesifikasi baru harus ditinjau dan
+disetujui sebelum implementasi; hingga itu, format CDC yang berlaku tetap
+[PROTOCOL.md](./PROTOCOL.md).
+
+## 10. Tahap bring-up dan kriteria lolos
+
+Semua tahap berikut **belum dikerjakan**. Simpan log, commit, versi SDK/TinyUSB,
+descriptor, pin, alat ukur, dan hasil tes host/perangkat untuk setiap tahap.
+
+| Tahap | Pekerjaan | Kriteria lolos sebelum lanjut |
+|---:|---|---|
+| 1 | Blink + clock | Clock terukur sesuai konfigurasi; reset dan serial debug konsisten; tidak ada klaim pin sebelum tabel board dikonfirmasi. |
+| 2 | USB enumerasi UAC2 + CDC | Enumerasi berulang pada Windows tanpa error; host membaca descriptor dan interface alternate setting; CDC kirim/terima JSON sesuai protokol yang disetujui. |
+| 3 | Audio 48 kHz passthrough ke PCM5102A | PCM24 stereo terbaca benar, BCK/LRCK/data terukur, tidak ada channel swap/bit shift, underrun/overrun nol pada tes durasi yang dicatat. |
+| 4 | DSP | Vektor PC dan perangkat cocok dalam toleransi yang ditentukan; smoothing/crossfade tidak menghasilkan click; worst-case waktu blok dan FIFO tercatat. |
+| 5 | CDC JSON + app Windows | State dan kontrol app konsisten setelah connect, perubahan OLED/preset, serta reconnect; test PID/VID dilakukan dengan nilai yang disetujui. |
+| 6 | OLED | I2C/address/tombol terverifikasi dari wiring aktual; UI tidak mengganggu audio; profil dan state host konsisten sesuai keputusan pengguna. |
+| 7 | 88.2/96 kHz | Descriptor, paket, feedback, PIO clock, dan batas DPRAM teruji; tidak ada error USB atau audio dalam tes panjang. |
+| 8 | HID volume | Host target merespons Consumer Control Volume Up/Down/Mute; press/release dan perilaku mute diuji pada tiap OS yang didukung. |
+
+## 11. Risiko dan daftar tidak terverifikasi
+
+1. Halaman produk Waveshare yang diminta mengembalikan HTTP 403/challenge saat
+   riset ini. Spesifikasi board yang sebelumnya dicatat di
+   [KNOWLEDGE.md](./KNOWLEDGE.md#L238) berstatus spesifikasi produsen yang
+   dilaporkan; verifikasi ulang Copilot **tidak berhasil**.
+2. Pinout fisik, wiring, tombol, header baterai, tombol BOOT/RESET, konektor
+   SWD, jalur daya, IC regulator, serta apakah modul OLED/DAC memakai strap
+   yang diasumsikan: **tidak terverifikasi**. Pengguna perlu menyalin tabel pin
+   atau mengirim skematik/foto sisi board yang terbaca sebelum wiring.
+3. Dukungan gabungan UAC2 full-speed + PCM24 + feedback pada versi TinyUSB/DCD
+   RP2350 yang dipilih, jumlah/penempatan endpoint aktual, dan penggunaan DPRAM
+   setelah alignment/double buffering: **belum diuji**.
+4. Clock PLL kandidat, jitter PIO, BCK/LRCK timing, drift, buffer cushion,
+   feedback stabil, USB SOF/iso error, serta perilaku 88.2/96 kHz: **hipotesis
+   dan tes ulang diperlukan**. Drift ~25 ppm lama hanya dilaporkan pada
+   ESP32-S3 [L1].
+5. Biaya siklus DSP M33, akurasi biquad, FPU/compiler flags, waktu crossfade,
+   serta beban gabungan USB + OLED + CDC: **bukan hasil ukur**. Angka tabel
+   DSP hanya model hitungan ideal.
+6. Ketahanan flash, atomic save/power loss, noise DC-DC, kompatibilitas
+   host HID, reboot software ke boot ROM, dan adaptor USB-UART board lama:
+   **belum diuji**.
+7. Overclock 200/250 MHz berada di luar batas spesifikasi 150 MHz; stabilitas,
+   temperatur, regulator, dan umur board pada frekuensi tersebut
+   **tidak terverifikasi**.
+
+## Sumber
+
+- [R1] Raspberry Pi, [Pico SDK releases](https://github.com/raspberrypi/pico-sdk/releases),
+  tag 2.3.1, 2026-09-04; termasuk catatan bahwa TinyUSB bawaan tidak diperbarui
+  pada rilis tersebut.
+- [R2] Raspberry Pi, [Pico C/C++ SDK documentation](https://www.raspberrypi.com/documentation/pico-sdk/)
+  (Release 2.3.1, diakses 2026-12-07) dan
+  [Getting Started](https://pip.raspberrypi.com/documents/RP-008276-DS).
+- [R3] Raspberry Pi Pico SDK 2.3.1,
+  [waveshare_rp2350_plus_16mb.h](https://github.com/raspberrypi/pico-sdk/blob/2.3.1/src/boards/include/boards/waveshare_rp2350_plus_16mb.h).
+- [R4] Raspberry Pi,
+  [Pico VS Code extension README](https://github.com/raspberrypi/pico-vscode/blob/main/README.md),
+  accessed 2026-12-07; extension README menyebut Windows 10/11 dan status
+  pengembangan.
+- [R5] TinyUSB,
+  [releases](https://github.com/hathach/tinyusb/releases/tag/0.21.0),
+  tag 0.21.0, 2026-06-30.
+- [R6] Raspberry Pi,
+  [Pico-series documentation](https://www.raspberrypi.com/documentation/microcontrollers/pico-series.html)
+  (fitur RP2350/Pico 2, diakses 2026-12-07) dan
+  [RP2350 datasheet](https://datasheets.raspberrypi.com/rp2350/rp2350-datasheet.pdf),
+  RP-008373-DS-4. PDF dapat diakses tetapi teks bagian DPRAM tidak dapat
+  diekstrak di lingkungan riset; ukuran 4 KiB perlu dicocokkan kembali pada
+  datasheet saat implementasi.
+- [R7] TinyUSB documentation, versi upstream 0.21.0,
+  [Audio class](https://docs.tinyusb.org/en/latest/reference/class/audio.html),
+  [CDC class](https://docs.tinyusb.org/en/latest/reference/class/cdc.html),
+  [HID class](https://docs.tinyusb.org/en/latest/reference/class/hid.html),
+  dan [UAC2 speaker feedback example](https://docs.tinyusb.org/en/latest/examples/device/uac2_speaker_fb.html).
+- [R8] TinyUSB 0.21.0,
+  [CDC + UAC2 example](https://docs.tinyusb.org/en/latest/examples/device/cdc_uac2.html)
+  serta [UAC2 headset example](https://docs.tinyusb.org/en/latest/examples/device/uac2_headset.html).
+- [R9] USB-IF,
+  [USB 2.0 Specification](https://www.usb.org/document-library/usb-20-specification),
+  halaman spesifikasi diperbarui 2025-06-03; rujukan full-speed isochronous
+  payload.
+- [R10] Raspberry Pi, RP2350 datasheet RP-008373-DS-4 [R6], bagian USB
+  controller/DPRAM; konfirmasi ukuran implementasi melalui Pico SDK 2.3.1,
+  [hardware/structs/usb_dpram.h, `USB_DPRAM_SIZE`](https://github.com/raspberrypi/pico-sdk/blob/2.3.1/src/rp2350/hardware_structs/include/hardware/structs/usb_dpram.h#L54).
+  Anggaran endpoint pada dokumen ini adalah hitungan payload, bukan alokasi DCD
+  yang diverifikasi.
+- [R11] Raspberry Pi Pico SDK 2.3.1,
+  [hardware/pio.h](https://github.com/raspberrypi/pico-sdk/blob/2.3.1/src/rp2_common/hardware_pio/include/hardware/pio.h)
+  dan
+  [hardware/clocks.h](https://github.com/raspberrypi/pico-sdk/blob/2.3.1/src/rp2_common/hardware_clocks/include/hardware/clocks.h).
+- [R12] Texas Instruments,
+  [PCM5102A datasheet, Rev. C](https://www.ti.com/document-viewer/PCM5102A/datasheet);
+  PLL internal dengan referensi BCK dan mode 3-wire I2S.
+- [R13] Arm, [CMSIS-DSP documentation](https://arm-software.github.io/CMSIS-DSP/main/)
+  dan rilis [CMSIS-DSP v1.18.0](https://github.com/ARM-software/CMSIS-DSP/releases/tag/v1.18.0),
+  2026-09-10.
+- [R14] TinyUSB 0.21.0,
+  [Concurrency](https://docs.tinyusb.org/en/latest/reference/concurrency.html).
+- [R15] Raspberry Pi Pico SDK 2.3.1,
+  [hardware/flash.h](https://github.com/raspberrypi/pico-sdk/blob/2.3.1/src/rp2_common/hardware_flash/include/hardware/flash.h).
+- [R16] Raspberry Pi Pico SDK 2.3.1,
+  [pico/bootrom.h](https://github.com/raspberrypi/pico-sdk/blob/2.3.1/src/rp2_common/pico_bootrom/include/pico/bootrom.h).
+- [R17] USB-IF,
+  [HID Usage Tables 1.5](https://usb.org/sites/default/files/hut1_5.pdf),
+  bagian Consumer.
+- [L1] [KNOWLEDGE.md, bagian hipotesis/tes ulang](./KNOWLEDGE.md#L128).
+- [L2] [Referensi DSP ESP32](../reference/esp32/dsp_engine.c#L380) dan
+  [PROTOCOL.md, bagian implementasi lama](./PROTOCOL.md#L23); hanya bukti
+  historis, bukan desain implementasi RP2350.
+- [L3] [KNOWLEDGE.md, butir 7-8](./KNOWLEDGE.md#L250); saran/risiko, belum diuji.
+- [L4] [KNOWLEDGE.md, temuan dan keputusan](./KNOWLEDGE.md#L215); arah pengguna
+  dan mekanisme yang masih merupakan usulan asisten AI dipisahkan di sana.
