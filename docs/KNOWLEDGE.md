@@ -173,3 +173,87 @@ implementasi RP2350.
   perangkat keras berfungsi.
   Sumber: persyaratan Pico DAC saat ini; tidak ada bukti pinout RP2350 dalam
   ref lama `d11856e`. Status: **tidak terverifikasi**.
+
+## Temuan dan keputusan setelah d11856e
+
+Temuan kode di bawah berasal dari ref `origin/feature/windows-app` @
+`21277b7c8183fb35ae17b740342b52c15435132e` dan
+`origin/feature/dsp-smoothing` @
+`9240558f211a155c56daa7fc0d1ed9b4d0aabc27`. Keputusan dan laporan baru
+bersumber dari instruksi pengguna tanggal 2026-12-07.
+
+1. **Desinkronisasi app dan OLED.** Kode firmware memakai satu konfigurasi DSP
+   (`pending_cfg`); pembacaan CDC dan pengendali OLED mengakses konfigurasi
+   tersebut. App meminta state saat koneksi dan setelah `load_preset` dari app,
+   lalu men-seed coalescer. Saat mengirim perubahan band, app membentuk tuple
+   lengkap dari state lokal; coalescer dapat menolak update yang sama dengan
+   nilai terakhir yang di-seed/terkirim, meskipun nilai itu sudah usang setelah
+   perubahan dari OLED. Sumber: `feature/windows-app` @ `21277b7`,
+   `MainViewModel.cs` L124–144, L160–171, L252–268,
+   `CdcProtocol.cs` L12–24, `CdcUpdateCoalescer.cs` L9–25, L28–53;
+   `feature/dsp-smoothing` @ `9240558`, `main/cdc_protocol.c` L28–59,
+   `main/dsp_engine.c` L19–27, L235–249, `main/oled_ui.c` L322–395.
+   **Status: TERBUKTI DARI KODE.** Pengguna melaporkan slider terasa hampir
+   tidak mengubah suara setelah mengganti profil di OLED. **Status dampak:
+   LAPORAN PENGGUNA, belum terbukti sebagai penyebab.** Kandidat lain yang
+   disebutkan: band `en=false`, atau gain kurang dari 0,05 dB dianggap
+   identitas oleh DSP. Semua perilaku dan dampak ini adalah bukti/rencana pada
+   ESP32-S3; belum diuji pada RP2350.
+
+2. **Alur OLED.** Pada layar utama, UP/DOWN memuat preset dan BACK mengubah
+   status Soundstage. Menu berisi Preset, Soundstage, Preamp, 15-Band PEQ, dan
+   Save Flash. PEQ OLED hanya mengubah gain, dengan batas −12 sampai +12 dB
+   dan langkah 0,5 dB. Untuk mencapai edit gain pertama dari home diperlukan
+   enam penekanan: OK, tiga kali DOWN ke menu PEQ, OK, lalu OK untuk mode edit.
+   Layar digambar ulang setiap 50 ms.
+   Sumber: `feature/dsp-smoothing` @ `9240558`, `main/oled_ui.c` L317–395,
+   L432–468, L473–488. **Status: TERBUKTI DARI KODE** pada sumber ESP32-S3;
+   belum diverifikasi pada RP2350.
+
+3. **Keputusan arah produk.** Rencana pengguna: sinkronisasi dengan nomor
+   revisi konfigurasi (`rev`) dan `get_status`; ACK yang menggemakan nilai;
+   paritas profil OLED dan app; UX OLED baru (UP/DOWN volume di home, preset
+   dipindah ke menu); serta UI app bergaya FiiO Control.
+   Sumber: keputusan pengguna, 2026-12-07. **Status:
+   KEPUTUSAN/RENCANA, belum ada desain terverifikasi dan belum dikerjakan.**
+
+4. **Volume host melalui HID Consumer Control.** Ide menggunakan Volume
+   Up/Down/Mute dari OLED agar host mengubah volumenya sendiri. Di ESP32-S3
+   ide ini dihindari karena keterbatasan endpoint; kebutuhan endpoint, PID,
+   serta perilaku host harus diteliti ulang sebelum dipilih pada RP2350.
+   Sumber: keputusan/ide pengguna, 2026-12-07. **Status: IDE, BELUM
+   DITELITI.**
+
+5. **Penemuan port COM Windows.** `Win32_PnPEntity.DeviceID` adalah ID
+   perangkat, bukan nama port. Kode mengambil ID CDC dari `PNPDeviceID` dan
+   mengekstrak `COMn` dari properti `Name` menggunakan regex
+   `\((COM\d+)\)`.    Sumber: commit app `7168ec2`, lalu
+   `feature/windows-app` @ `21277b7`,
+   `windows-app/HifiDac.Control/Transport/SerialPortCatalog.cs` L11–19,
+   L26–54. **Status: PERBAIKAN TERBUILD dan lulus tes unit menurut catatan
+   yang diberikan; deteksi otomatis di perangkat BELUM DIUJI.**
+
+6. **Spesifikasi board Waveshare RP2350-Plus (16 MB).** Data halaman produk
+   yang dilaporkan dibaca pada 2026-12-06: RP2350A, dua Cortex-M33 dan dua
+   Hazard3, clock sampai 150 MHz (spesifikasi), SRAM 520 KB, flash W25Q128JVSIQ
+   16 MB, Type-C, USB 1.1 device/host, 26 GPIO, 12 state machine PIO, regulator
+   DC-DC MP28164, header baterai, tombol BOOT/RESET, titik debug, serta
+   kompatibilitas add-on modul Pico. Sumber: [halaman produk Waveshare](https://www.waveshare.com/rp2350-plus.htm),
+   dilaporkan dibaca 2026-12-06. Pengambilan ulang halaman pada 2026-12-07
+   gagal dengan HTTP 403. **Status: SPESIFIKASI PRODUSEN; pinout dan wiring
+   TIDAK TERVERIFIKASI.** Tidak ada pengujian fisik board dalam pekerjaan ini.
+
+7. **Risiko yang perlu diteliti.** Kemungkinan derau DC-DC terhadap PCM5102A;
+   board tidak memiliki jembatan USB-UART sehingga log mungkin memerlukan
+   UART eksternal atau CDC kedua; flashing lewat BOOT/UF2 dan opsi reboot ke
+   BOOTSEL melalui antarmuka reset Pico SDK; PIO I2S biasanya memerlukan pin
+   BCK dan LRCK berurutan; overclock di atas 150 MHz berada di luar spesifikasi.
+   Mulai dari 150 MHz dan, jika diuji, naik bertahap hanya dengan telemetri.
+   Sumber: analisis/permintaan pengguna, 2026-12-07. **Status:
+   HIPOTESIS/RISIKO, belum diuji.** Tidak ada klaim wiring atau performa board.
+
+8. **Opsi debug dengan board lama.** Saran memakai board ESP32-S3 lama sebagai
+   adapter USB-UART: tahan EN ke GND, sambungkan TX/RX ke UART RP2350 dengan
+   ground bersama, dan tukar TX/RX bila tidak ada keluaran. Sebelum mencoba,
+   verifikasi level tegangan dan sambungan board yang digunakan.
+   Sumber: saran pengguna, 2026-12-07. **Status: SARAN, belum dicoba.**
