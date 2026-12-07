@@ -41,8 +41,10 @@ Request:
 {"cmd":"get_state"}
 ```
 
-Response memuat sample rate aktif `sr`, `bits`, status stream, volume/mute
-efektif, preset aktif, preamp, stage, dan 15 objek PEQ. Bentuk satu elemen:
+Response memuat sample rate aktif `sr`, field `bits` yang dikirim sebagai
+konstanta 24 oleh handler firmware legacy (bukan hasil pembacaan kedalaman bit
+aktif perangkat), status stream, volume/mute efektif, preset aktif, preamp,
+stage, dan 15 objek PEQ. Bentuk satu elemen:
 
 ```json
 {
