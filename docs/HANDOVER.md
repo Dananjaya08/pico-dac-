@@ -23,6 +23,8 @@ buktinya dirangkum di [KNOWLEDGE.md](KNOWLEDGE.md).
 - [`RP2350_PORT_PLAN.md`](RP2350_PORT_PLAN.md) — stub riset port dan daftar
   pertanyaan yang belum dijawab.
 
+Tautan relatif di dalam docs/legacy-esp32/ berasal dari struktur repo lama dan tidak dipelihara.
+
 ## Board dan batas bukti
 
 Board target adalah Waveshare RP2350-Plus, dilaporkan memiliki RP2350A dan
