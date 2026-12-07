@@ -94,23 +94,29 @@ bukan descriptor final:
 
 | Endpoint | Arah dan fungsi | Maksimum asumsi |
 |---|---|---:|
-| EP0 | Control IN + OUT | 64 + 64 byte |
 | EP1 | CDC bulk IN + OUT | 64 + 64 byte |
 | EP2 | Notifikasi CDC IN | 8 byte |
 | EP3 | UAC2 audio isochronous OUT | 576 byte |
 | EP4 | UAC2 explicit feedback IN | 4 byte |
 | EP5 | HID Consumer Control interrupt IN | 8 byte |
-| **Total payload** | 5 nomor endpoint nonzero; 6 arah nonzero | **852 byte** |
+| **Total payload non-EP0** | 5 nomor endpoint; 6 arah | **724 byte** |
 
-Pico SDK 2.3.1 mendefinisikan `USB_DPRAM_SIZE` sebagai 4096 byte dan
-`USB_DPRAM_MAX` default ke ukuran itu [R10]. Angka 852 byte adalah jumlah
-payload satu buffer per arah. Jika audio OUT memakai dua buffer,
-tambahkan 576 byte sehingga payload menjadi 1428 byte dan sisa aritmetis
-2668 byte. Angka ini **bukan** hasil alokasi driver: pembulatan/alignment,
-control words, strategi buffering DCD, dan kebutuhan endpoint lain belum
-dihitung. Ukur penggunaan DPRAM dari implementasi dan pastikan batas 4 KiB
-sebelum menambah endpoint. FIFO audio TinyUSB adalah buffer software terpisah
-yang juga memakai SRAM; ukur dan tetapkan ukurannya terpisah [R7].
+Di `usb_dpram.h`, `USB_DPRAM_SIZE` adalah 4096 dan
+`USB_DPRAM_MAX` default ke nilai tersebut. Struktur `usb_device_dpram_t`
+menempatkan setup packet, kontrol endpoint, buffer control, serta `ep0_buf_a`
+dan `ep0_buf_b` sebelum `epx_data` pada offset `0x180`; ukuran area data
+didefinisikan sebagai `USB_DPRAM_MAX - 0x180` [R10]. Dengan nilai default,
+kapasitas area data endpoint non-EP0 adalah 3712 byte. EP0 64 + 64 byte berada
+di area 0x180-byte awal dan tidak dikurangkan lagi dari area data ini.
+
+Dengan asumsi satu buffer per arah, sisa aritmetis dari 3712 byte setelah
+payload tabel non-EP0 adalah 2988 byte. Jika audio OUT memakai double buffer,
+tambahkan satu buffer 576 byte: kebutuhan payload menjadi 1300 byte dan sisa
+aritmetis 2412 byte. Ini **hitungan dari header, bukan alokasi driver yang
+diverifikasi**. Angka tersebut tidak memperhitungkan pembulatan/alignment,
+control words, strategi buffering DCD, atau endpoint lain. Verifikasi layout
+DPRAM dari driver yang dipilih sebelum menentukan buffer. FIFO audio TinyUSB
+adalah buffer software terpisah yang juga memakai SRAM [R7].
 
 CDC memerlukan pasangan bulk IN/OUT dan endpoint notifikasi; HID Consumer
 Control menambah antarmuka serta interrupt IN. Jumlah dan alamat endpoint
@@ -147,6 +153,12 @@ JSON CDC tetap memerlukan persetujuan.
   atau osiloskop. Bandingkan jitter untuk `clk_sys` 150 MHz dengan calon clock
   integer tadi; jangan menyebut clock candidate sebagai pilihan final tanpa
   pengukuran.
+- Calon clock 44.1 kHz (135.4752 MHz) dan 48 kHz (147.456 MHz) berbeda.
+  Jika masing-masing keluarga memakai clock bersih tersebut, pergantian
+  keluarga sample rate memerlukan rekonfigurasi PLL `clk_sys` dan penghentian
+  DSP/I2S sesaat. Alternatifnya adalah satu `clk_sys` tetap dan pembagi PIO
+  pecahan untuk kedua keluarga; jitter tepi BCK dari pembagi pecahan harus
+  diukur. Ini keputusan terbuka; dokumen ini tidak memilih salah satu opsi.
 - Drift sekitar 25 ppm hanya **dilaporkan pada ESP32-S3** dan bukan karakteristik
   yang boleh diasumsikan pada RP2350. Ukur rasio clock I2S terhadap USB/SOF,
   perubahan fill FIFO, dan feedback yang dikirim; korelasikan dengan
@@ -181,9 +193,13 @@ per frame stereo**:
 Perhitungan mengabaikan load/store, loop, konversi PCM24/float, preamp,
 limiter, soundstage, pencampuran crossfade, gangguan cache/flash, IRQ, dan
 waktu tunggu memori. Laju instruksi float nyata juga tidak diasumsikan sama
-dengan satu siklus. Karena itu angka persentase adalah **batas ideal
-aritmetis**, bukan estimasi performa terukur; angka `<25%` dari dokumen lama
-juga bukan hasil ukur [L1].
+dengan satu siklus. Asumsi satu siklus per operasi adalah **batas bawah ideal**;
+biquad nyata di M33 kemungkinan 2–3 kali lebih mahal karena load/store, loop,
+dan konversi PCM24. Faktor ini hanya peringatan estimasi, bukan hasil benchmark.
+Karena itu angka persentase adalah hitungan ideal, bukan angka performa
+terukur; angka `<25%` dari dokumen lama juga bukan hasil ukur [L1]. Tidak ada
+angka beban DSP yang terukur pada perangkat ini. Benchmark pada perangkat
+menjadi syarat sebelum membahas overclock.
 
 Pembagian kerja yang diusulkan:
 
@@ -306,7 +322,7 @@ descriptor, pin, alat ukur, dan hasil tes host/perangkat untuk setiap tahap.
 
 | Tahap | Pekerjaan | Kriteria lolos sebelum lanjut |
 |---:|---|---|
-| 1 | Blink + clock | Clock terukur sesuai konfigurasi; reset dan serial debug konsisten; tidak ada klaim pin sebelum tabel board dikonfirmasi. |
+| 1 | Indikator + clock | Definisi board Pico SDK 2.3.1 tidak menetapkan LED bawaan [R3]; gunakan log UART atau satu GPIO bebas sebagai indikator dan konfirmasi pilihan pin melalui diagram board. Clock terukur sesuai konfigurasi dan reset konsisten. |
 | 2 | USB enumerasi UAC2 + CDC | Enumerasi berulang pada Windows tanpa error; host membaca descriptor dan interface alternate setting; CDC kirim/terima JSON sesuai protokol yang disetujui. |
 | 3 | Audio 48 kHz passthrough ke PCM5102A | PCM24 stereo terbaca benar, BCK/LRCK/data terukur, tidak ada channel swap/bit shift, underrun/overrun nol pada tes durasi yang dicatat. |
 | 4 | DSP | Vektor PC dan perangkat cocok dalam toleransi yang ditentukan; smoothing/crossfade tidak menghasilkan click; worst-case waktu blok dan FIFO tercatat. |
@@ -322,9 +338,11 @@ descriptor, pin, alat ukur, dan hasil tes host/perangkat untuk setiap tahap.
    memverifikasi label GPIO/header yang dicantumkan di tabel, tetapi bukan
    spesifikasi lengkap board atau tes fisik [R18].
 2. Wiring, tombol terpasang, header baterai, tombol BOOT/RESET, konektor SWD,
-   jalur daya, IC regulator, dan apakah modul OLED/DAC memakai strap yang
-   diasumsikan: **tidak terverifikasi**. Periksa skematik dan board fisik
-   sebelum wiring.
+   jalur daya, IC regulator, apakah modul OLED memakai strap yang diasumsikan,
+   serta wiring PCM5102A: jumper SCK, FMT, XSMT, FLT, dan DEMP pada modul yang
+   dipakai belum diperiksa. Posisi/level XSMT harus dikonfirmasi agar DAC tidak
+   mute. Semua hal tersebut **tidak terverifikasi**; periksa skematik dan board
+   fisik sebelum wiring.
 3. Dukungan gabungan UAC2 full-speed + PCM24 + feedback pada versi TinyUSB/DCD
    RP2350 yang dipilih, jumlah/penempatan endpoint aktual, dan penggunaan DPRAM
    setelah alignment/double buffering: **belum diuji**.
@@ -380,8 +398,10 @@ descriptor, pin, alat ukur, dan hasil tes host/perangkat untuk setiap tahap.
   payload.
 - [R10] Raspberry Pi, RP2350 datasheet RP-008373-DS-4 [R6], bagian USB
   controller/DPRAM; konfirmasi ukuran implementasi melalui Pico SDK 2.3.1,
-  [hardware/structs/usb_dpram.h, `USB_DPRAM_SIZE`](https://github.com/raspberrypi/pico-sdk/blob/2.3.1/src/rp2350/hardware_structs/include/hardware/structs/usb_dpram.h#L54).
-  Anggaran endpoint pada dokumen ini adalah hitungan payload, bukan alokasi DCD
+  header [`USB_DPRAM_SIZE` dan `USB_DPRAM_MAX`](https://github.com/raspberrypi/pico-sdk/blob/2.3.1/src/rp2350/hardware_structs/include/hardware/structs/usb_dpram.h#L54),
+  [`usb_device_dpram_t.epx_data`](https://github.com/raspberrypi/pico-sdk/blob/2.3.1/src/rp2350/hardware_structs/include/hardware/structs/usb_dpram.h#L87),
+  dan [`usb_host_dpram_t.epx_data`](https://github.com/raspberrypi/pico-sdk/blob/2.3.1/src/rp2350/hardware_structs/include/hardware/structs/usb_dpram.h#L117).
+  Anggaran endpoint di atas adalah hitungan dari header, bukan alokasi driver
   yang diverifikasi.
 - [R11] Raspberry Pi Pico SDK 2.3.1,
   [hardware/pio.h](https://github.com/raspberrypi/pico-sdk/blob/2.3.1/src/rp2_common/hardware_pio/include/hardware/pio.h)
