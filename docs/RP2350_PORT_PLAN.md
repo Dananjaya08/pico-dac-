@@ -235,22 +235,28 @@ OLED I2C beralamat 0x3C dan empat tombol berasal dari implementasi historis
 yang dirujuk dalam [oled_ui.h legacy](../reference/esp32/oled_ui.h#L6);
 itu bukan bukti modul atau jalur board Pico sama. Board definition resmi SDK
 menetapkan default I2C1 SDA=GP6/SCL=GP7, UART0 TX/RX=GP0/GP1, SPI0 GP16-19,
-GP23 sebagai pin mode SMPS, serta GP29 sebagai ADC baterai [R3].
+GP23 sebagai pin mode SMPS, serta GP29 sebagai ADC baterai [R3]. Gambar pinout
+produsen yang dikirim pengguna menunjukkan pin header fisik untuk GPIO kandidat
+[R18].
 
-| Sinyal | GPIO kandidat | Dasar / batas |
-|---|---:|---|
-| I2S BCK | GP2 | Kandidat; dipasangkan berurutan dengan LRCK untuk side-set |
-| I2S LRCK | GP3 | Kandidat; bukan pinout terverifikasi |
-| I2S DATA | GP4 | Kandidat, bukan pinout terverifikasi |
-| OLED SDA | GP6 | Default I2C1 board definition SDK [R3] |
-| OLED SCL | GP7 | Default I2C1 board definition SDK [R3] |
-| Tombol UP/DOWN/OK/BACK | GP10/GP11/GP12/GP13 | Kandidat, belum dipetakan pada board header |
+| Sinyal | GPIO kandidat | Pin header pada diagram | Dasar / batas |
+|---|---:|---:|---|
+| I2S BCK | GP2 | 4 | Kandidat; berurutan dengan LRCK untuk side-set |
+| I2S LRCK | GP3 | 5 | Kandidat; pinout produsen, wiring belum diuji |
+| I2S DATA | GP4 | 6 | Kandidat; pinout produsen, wiring belum diuji |
+| OLED SDA | GP6 | 9 | Default I2C1 SDK [R3] dan diagram produsen [R18] |
+| OLED SCL | GP7 | 10 | Default I2C1 SDK [R3] dan diagram produsen [R18] |
+| Tombol UP | GP10 | 14 | Kandidat GPIO; wiring tombol belum diuji |
+| Tombol DOWN | GP11 | 15 | Kandidat GPIO; wiring tombol belum diuji |
+| Tombol OK | GP12 | 16 | Kandidat GPIO; wiring tombol belum diuji |
+| Tombol BACK | GP13 | 17 | Kandidat GPIO; wiring tombol belum diuji |
 
-Tabel ini hanya usulan nomor GPIO pada chip. Jangan menyambungkan kabel sebelum
-pin header, fungsi pin board, level tegangan, jalur OLED, tombol, dan jalur DAC
-dikonfirmasi dengan tabel pin/skematik Waveshare. Hindari sementara GP0/GP1,
-GP16-19, GP23, dan GP29 karena fungsi board yang tercatat di SDK. Alamat 0x3C
-harus discan/dikonfirmasi pada modul OLED yang sesungguhnya.
+Nomor header di tabel dibaca dari gambar pinout produsen, bukan hasil
+pemeriksaan kontinuitas board fisik. GPIO adalah fungsi multiplex; hindari
+memakai GP0/GP1, GP16-19, GP23, dan GP29 bersamaan dengan fungsi board yang
+tercatat di SDK [R3]. Sebelum wiring, cocokkan level tegangan, jalur OLED,
+tombol, dan jalur DAC dengan board/modul yang tersedia. Alamat 0x3C harus
+dikonfirmasi pada modul OLED sesungguhnya.
 
 ## 7. Debug, flash, dan reset ke BOOTSEL
 
@@ -312,13 +318,13 @@ descriptor, pin, alat ukur, dan hasil tes host/perangkat untuk setiap tahap.
 ## 11. Risiko dan daftar tidak terverifikasi
 
 1. Halaman produk Waveshare yang diminta mengembalikan HTTP 403/challenge saat
-   riset ini. Spesifikasi board yang sebelumnya dicatat di
-   [KNOWLEDGE.md](./KNOWLEDGE.md#L238) berstatus spesifikasi produsen yang
-   dilaporkan; verifikasi ulang Copilot **tidak berhasil**.
-2. Pinout fisik, wiring, tombol, header baterai, tombol BOOT/RESET, konektor
-   SWD, jalur daya, IC regulator, serta apakah modul OLED/DAC memakai strap
-   yang diasumsikan: **tidak terverifikasi**. Pengguna perlu menyalin tabel pin
-   atau mengirim skematik/foto sisi board yang terbaca sebelum wiring.
+   riset ini. Gambar pinout produsen yang dikirim pengguna berhasil dibuka dan
+   memverifikasi label GPIO/header yang dicantumkan di tabel, tetapi bukan
+   spesifikasi lengkap board atau tes fisik [R18].
+2. Wiring, tombol terpasang, header baterai, tombol BOOT/RESET, konektor SWD,
+   jalur daya, IC regulator, dan apakah modul OLED/DAC memakai strap yang
+   diasumsikan: **tidak terverifikasi**. Periksa skematik dan board fisik
+   sebelum wiring.
 3. Dukungan gabungan UAC2 full-speed + PCM24 + feedback pada versi TinyUSB/DCD
    RP2350 yang dipilih, jumlah/penempatan endpoint aktual, dan penggunaan DPRAM
    setelah alignment/double buffering: **belum diuji**.
@@ -396,6 +402,9 @@ descriptor, pin, alat ukur, dan hasil tes host/perangkat untuk setiap tahap.
 - [R17] USB-IF,
   [HID Usage Tables 1.5](https://usb.org/sites/default/files/hut1_5.pdf),
   bagian Consumer.
+- [R18] Waveshare,
+  [gambar detail/pinout RP2350-Plus](https://www.waveshare.com/img/devkit/RP2350-Plus/RP2350-Plus-details-inter.jpg),
+  URL yang dikirim pengguna; dibuka dan dibaca secara visual pada 2026-12-07.
 - [L1] [KNOWLEDGE.md, bagian hipotesis/tes ulang](./KNOWLEDGE.md#L128).
 - [L2] [Referensi DSP ESP32](../reference/esp32/dsp_engine.c#L380) dan
   [PROTOCOL.md, bagian implementasi lama](./PROTOCOL.md#L23); hanya bukti
