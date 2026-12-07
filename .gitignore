@@ -1,0 +1,8 @@
+build/
+bin/
+obj/
+.vscode/*
+!.vscode/settings.json
+*.uf2
+*.elf
+.DS_Store
