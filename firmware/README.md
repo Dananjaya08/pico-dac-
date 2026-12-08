@@ -18,6 +18,8 @@ secara independen.
   `4.3.4`, Ninja `1.13.2`, dan picotool `2.3.1`
 - Nada I2S tahap 3a: hanya 48 kHz; `clk_sys` 150 MHz dengan divider PIO
   pecahan `24 + 106/256`.
+- Kode `i2s_tone_init()` memeriksa `clk_sys` harus 150 MHz dan gagal bila
+  berbeda; fungsi ini tidak mengatur clock sistem.
 
 Pastikan CMake dan Ninja bisa dipanggil dari `PATH`; arahkan
 `PICO_TOOLCHAIN_PATH` ke direktori toolchain yang memuat subfolder `bin`.
@@ -54,6 +56,12 @@ Jika CMake mencoba membangun `pioasm` dan tidak menemukan compiler C++ host,
 sediakan compiler tersebut atau set `pioasm_DIR` ke direktori paket PIOASM
 bawaan tool bundle yang berisi `pioasmConfig.cmake`. Folder build dan berkas
 UF2 diabaikan Git.
+
+Catatan reproduksi build 2026-12-09: `cmake` awalnya tidak tersedia di `PATH`,
+dan konfigurasi pertama mencoba membangun `pioasm` tanpa compiler C++ host.
+Build integrasi lulus setelah memakai tool bundle Pico SDK dan paket `pioasm`
+bawaan melalui `pioasm_DIR`. Lokasi instalasi tool tidak di-hardcode karena
+bergantung pada mesin; jangan memakai path sementara dari sesi build lama.
 
 Nama UF2 yang dihasilkan:
 
@@ -117,18 +125,44 @@ stream UAC2 belum terhubung ke DAC.
 
 - Rate tetap 48 kHz, stereo dengan slot 32-bit dan 24 bit valid di sisi paling
   signifikan. PIO memakai GP2=BCK, GP3=LRCK, GP4=DIN, dengan BCK/LRCK pada
-  side-set dua bit.
-- `clk_sys` yang dikonfigurasi adalah 150 MHz. SM PIO berjalan rata-rata
+  side-set dua bit. Satu kata FIFO adalah satu slot kanal; data dikirim
+  MSB-first dengan delapan bit nol pada akhir slot.
+- Pilihan 2× BCK berarti state machine berjalan rata-rata 6,144 MHz dan
+  menghabiskan dua instruksi PIO per bit clock. BCK dan LRCK dikendalikan
+  bersama oleh side-set; kode mengubah LRCK satu BCK sebelum MSB. `out pins,1`
+  memperbarui DIN saat BCK turun dan DAC diharapkan mencuplik pada tepi naik.
+  Margin nominal setengah periode BCK adalah sekitar 162,8 ns, tetapi setup/
+  hold PCM5102A pada modul dan bentuk tepi aktual belum diukur.
+- Implementasi mensyaratkan `clk_sys` 150 MHz (fungsi I2S tidak
+  mengaturnya). SM PIO berjalan rata-rata
   6,144 MHz (`2 x BCK`) dengan divider `24 + 106/256`; hasil hitung nominalnya
   BCK 3,072 MHz dan LRCK 48 kHz. Divider pecahan membuat interval siklus
   deterministik 24/25 siklus sistem; jitter dan tepi clock pada board **belum
-  diukur**.
+  diukur**. Rasio rata-rata tepat: `150000000 * 256 / 6144000 = 6250`,
+  yaitu divider `24 + 106/256`; ada 3125 siklus sistem per frame. Pola pecahan
+  `106/256 = 53/128` berulang tiap 128 siklus state machine (satu frame).
+  Perubahan tepi sekitar satu siklus sistem (6,67 ns) adalah hitungan/
+  perkiraan, bukan hasil pengukuran.
 - Dua buffer DMA ping-pong masing-masing memuat 48 frame (384 byte). Nada
-  dimulai setelah sekitar 200 ms senyap: kiri 1 kHz, kanan 2 kHz, puncak
-  PCM24 265271 (sekitar -30 dBFS), dikemas left-aligned dalam kata 32-bit.
+  dimulai setelah sekitar 200 ms senyap: kiri 1 kHz (48 sampel/periode),
+  kanan 2 kHz (24 sampel/periode). Setiap buffer adalah 1 ms audio; dua buffer
+  berada di SRAM dan DMA mengulanginya dengan dua kanal yang saling chain.
+  Tabel sinus `const` dibaca saat inisialisasi sebelum DMA dimulai, lalu
+  dikemas ke buffer SRAM. Amplitudo `10^(-30/20) = 0,0316228`; puncak
+  PCM24 265271 dikemas left-aligned menjadi `67909376` pada kata 32-bit.
+  Kedua tabel dimulai pada sampel nol; urutan kanal fisik tetap harus diuji.
+- FIFO PIO digabung untuk TX; DMA menulis kata 32-bit berdasarkan DREQ PIO.
+  IRQ DMA menghitung blok, mengukur durasi teramati, dan menyiapkan ulang
+  alamat/jumlah transfer kanal yang selesai. IRQ tidak melakukan logging,
+  alokasi dinamis, atau operasi blocking. Loop utama membaca dan membersihkan
+  flag `PIO_FDEBUG_TXSTALL`; flag yang teramati berarti PIO pernah stall dan
+  clock dapat ikut berhenti. `max_irq_us` beresolusi mikrodetik dan bukan
+  pengukuran jitter tepi.
 - UART melaporkan rate/clock, jumlah blok DMA per detik, durasi IRQ maksimum,
   TXSTALL, level FIFO, dan status nada. TXSTALL mengindikasikan PIO pernah
-  kehabisan data; bila terjadi, clock dapat berhenti.
+  kehabisan data; bila terjadi, clock dapat berhenti. Nilai rate adalah
+  konfigurasi 48 kHz, bukan pengukuran independen. USB tetap diproses di loop
+  utama dan audio USB masih dibuang, tidak dialirkan ke I2S.
 - Kabel yang direncanakan/dilaporkan pengguna: PCM5102A BCK=GP2, LRCK=GP3,
   DIN=GP4; SCK ke GND, FMT ke GND, XSMT ke 3,3 V. FLT/DEMP tidak diubah dari
   modul yang sebelumnya bekerja. Pemetaan ini **belum diuji secara fisik pada
@@ -140,13 +174,17 @@ stream UAC2 belum terhubung ke DAC.
 ### Hasil build tahap 3a
 
 - Tanggal: 2026-12-09
+- Commit kode: `5201365ce7aaa357be76cd01ca9a8092b09a9a89`
 - Pico SDK: 2.3.1; compiler: Arm GNU Toolchain 15.2.Rel1
   (`arm-none-eabi-gcc` 15.2.1)
-- `.text`: 37.688 byte; `.bss`: 4.508 byte
+- `.text`: 37.688 byte; `.data`: 0 byte; `.bss`: 4.508 byte
 - UF2 `pico_dac_stage3a.uf2`: 68.096 byte; dikenali picotool sebagai
   RP2350 ARM Secure
-- Build integrasi lulus tanpa warning/error. Pemeriksaan
-  `firmware/tests/verify_i2s_tone.py` lulus.
+- Artefak ELF/UF2 tercatat 2026-12-09 04:06 +08. Build integrasi lulus tanpa
+  warning/error. Pemeriksaan `firmware/tests/verify_i2s_tone.py` memiliki dua
+  tes yang lulus; tes memeriksa tabel, periode, puncak, dan hitungan expected
+  word packing (bukan eksekusi fungsi C pengisi buffer), bukan PIO/DMA atau
+  hardware.
 - **build lulus; belum diuji di perangkat**
 
 ### Checklist tes perangkat tahap 3a
@@ -158,12 +196,15 @@ hasil aktual sebelum mengubah status:
    perubahan LRCK satu BCK sebelum MSB, serta data berubah pada tepi turun dan
    stabil sebelum tepi naik. Uji logika/frekuensi tidak cukup untuk mengukur
    jitter beberapa nanodetik.
-2. Dengan osiloskop yang memadai, ukur variasi tepi BCK; bandingkan eksperimen
-   clock 150 MHz ini dengan calon 147,456 MHz/divider bulat hanya jika
-   eksperimen terpisah disetujui.
+2. Dengan osiloskop sekitar 200 MHz bandwidth atau lebih, gunakan persistence/
+   histogram untuk mengukur variasi tepi BCK. Logic analyzer 24 MHz cukup
+   untuk frekuensi, urutan, dan fase kasar, bukan jitter beberapa nanodetik.
+   Bandingkan dengan clock 147,456 MHz/divider bulat hanya pada eksperimen
+   terpisah yang disetujui.
 3. Dengarkan kanal kiri 1 kHz dan kanan 2 kHz lewat masukan line-level. Jika
    kanal tertukar, catat hasil sebelum perubahan kode; jangan langsung
-   sambungkan headphone.
+   sambungkan headphone. Jika tersedia, rekam output analog dan periksa FFT/
+   sideband; J-test dapat dipakai sebagai tes tambahan.
 4. Selama 10 menit, periksa kira-kira 1000 blok DMA/detik dan pastikan
    penghitung TXSTALL tetap nol. Catat reset berulang dan apakah nada mulai
    bersih.

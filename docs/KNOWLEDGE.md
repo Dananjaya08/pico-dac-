@@ -10,6 +10,80 @@ pada berkas sumber lama sebelum banner legacy ditambahkan.
 RP2350-Plus belum terverifikasi. Status "terbuild" atau laporan uji dari
 ESP32-S3 tidak membuktikan perilaku pada RP2350.
 
+## Status firmware Pico DAC dan bukti tahap 3a (2026-12-09)
+
+Bagian ini mencatat implementasi yang ada pada branch eksperimen; jangan
+menyamakan status build dengan hasil hardware.
+
+| Bukti | Catatan |
+|---|---|
+| Branch/kode | `fw/stage3a-i2s-tone`; commit integrasi `5201365ce7aaa357be76cd01ca9a8092b09a9a89`. |
+| Build | Pico SDK 2.3.1, TinyUSB 0.21.0, Arm GNU Toolchain 15.2.Rel1 (`arm-none-eabi-gcc` 15.2.1), target `waveshare_rp2350_plus_16mb`, platform `rp2350-arm-s` / Cortex-M33. Build lulus tanpa warning/error menurut catatan integrasi; hasil ukuran dan UF2 ada di [firmware/README.md](../firmware/README.md). |
+| Artefak | ELF/UF2 tercatat 2026-12-09 04:06 +08. `.text` 37.688 B, `.data` 0 B, `.bss` 4.508 B; `pico_dac_stage3a.uf2` 68.096 B. Picotool mengenali image sebagai RP2350 ARM Secure. Artefak build diabaikan Git dan bukan bukti board sudah diflash. |
+| Tes PC | Dua tes `verify_i2s_tone.py` lulus: periodisitas/puncak/rentang tabel sampel, serta hitungan expected word untuk packing PCM24 positif/negatif. Tes kedua memeriksa rumus Python, bukan mengeksekusi fungsi C pengisi buffer. Tes ini tidak menjalankan PIO/DMA, tidak mengukur clock, dan tidak menguji audio fisik. |
+| Perangkat | Belum ada laporan pengguna tentang pengujian tahap 3a. Keluaran nada, timing/jitter, urutan kanal, wiring Pico, underrun/TXSTALL, dan regresi USB sambil nada berjalan **belum terverifikasi**. |
+
+### Keputusan desain nada uji
+
+- Hanya 48 kHz; 44,1 kHz ditunda. `BCK=64*Fs=3,072 MHz`; state machine
+  berjalan rata-rata 6,144 MHz (`2*BCK`), dua instruksi PIO per bit clock.
+- Pilihan `clk_sys=150 MHz` dan divider `24+106/256` tepat secara rata-rata:
+  `150000000*256/6144000=6250`; periode frame adalah 3125 siklus `clk_sys`.
+  Static assertions memeriksa relasi tersebut. `i2s_tone_init()` hanya
+  menerima `clk_sys` 150 MHz; fungsi itu tidak mengatur clock.
+- Divider pecahan membentuk interval 24/25 siklus sistem. Pecahan
+  `106/256=53/128` mengulang dalam 128 siklus state machine (satu frame pada
+  konfigurasi ini). Pergeseran sekitar satu siklus sistem (6,67 ns), resolusi
+  langkah sekitar 160 ppm untuk 2× BCK (dibanding sekitar 320 ppm untuk 4×),
+  dan margin setengah periode BCK sekitar 162,8 ns adalah hitungan/perkiraan,
+  bukan pengukuran hardware. Pada 4×, SM 12,288 MHz dengan divider
+  `12+53/256` juga memberi rata-rata BCK yang sama, tetapi menambah instruksi
+  tanpa kebutuhan pada desain ini. Duty-cycle hanya nominal; jitter dan
+  dampaknya pada audio tidak diketahui.
+- PIO memakai `.side_set 2`, bit 0 BCK dan bit 1 LRCK; mapping yang dipilih
+  GP2=BCK, GP3=LRCK, GP4=DIN. Slot stereo 32-bit memuat PCM24 MSB-first
+  left-aligned dengan 8 bit terbawah nol. LRCK berubah satu BCK sebelum MSB;
+  DIN dirancang berubah pada tepi turun untuk dicuplik pada tepi naik.
+  Kebutuhan setup/hold PCM5102A belum diukur pada board. Program berasal dari
+  adaptasi `audio_i2s.pio` pico-extras dan menyimpan SPDX BSD-3-Clause serta
+  atribusi pada sumber.
+- Nada dimulai setelah sekitar 200 ms nol: kiri 1 kHz (48 sampel/periode),
+  kanan 2 kHz (24 sampel/periode). Puncak −30 dBFS dihitung sebagai
+  `10^(-30/20)=0,0316228`, PCM24 `265271`, dan kata 32-bit left-aligned
+  `67909376`. Kedua tabel dimulai di nilai nol; urutan kanal aktual tetap
+  harus didengar/diukur.
+- Dua buffer ping-pong masing-masing 48 frame / 96 kata / 384 B (1 ms per
+  buffer) berada di SRAM. Tabel sinus `const` dibaca saat inisialisasi dan
+  disalin ke buffer SRAM sebelum DMA dimulai. Dua kanal DMA 32-bit saling
+  chain (dua controller transfer ping-pong, bukan kanal audio kiri/kanan);
+  IRQ menaikkan counter, mencatat durasi maksimum dengan timer
+  mikrodetik, dan menyiapkan ulang alamat/jumlah transfer. IRQ tidak logging,
+  malloc, atau blocking. Loop utama membaca dan membersihkan flag
+  `PIO_FDEBUG_TXSTALL`; stall PIO dapat menghentikan clock.
+- Firmware tahap 3a tidak menetapkan pembagian kerja dua core atau memakai
+  core kedua secara eksplisit; penempatan kerja dan beban CPU belum diukur.
+- Loop utama tetap menjalankan `tud_task()` dan task discard audio. USB audio
+  belum menjadi sumber data I2S; descriptor, PID, dan format CDC tidak diubah
+  pada tahap ini. UART menampilkan rate konfigurasi, `clk_sys/usb/peri`,
+  blok DMA per detik, durasi IRQ maksimum, TXSTALL teramati, level FIFO, dan
+  status nada. Nilai rate 48 kHz bukan pengukuran independen.
+- Mapping dari pengguna berdasarkan modul yang sama seperti proyek ESP:
+  PCM5102A BCK/LRCK/DIN=GP2/GP3/GP4; SCK=GND, FMT=GND, XSMT=3,3 V; FLT/DEMP
+  tidak diubah. OLED: SDA=GP6, SCL=GP7, I2C 400 kHz, alamat 0x3C; tombol
+  UP/DOWN/OK/BACK=GP10/11/12/13 active-low dengan pull-up internal yang
+  direncanakan. Ini laporan mapping, bukan verifikasi kabel fisik Pico.
+
+Tes perangkat tertunda: ukur BCK 3,072 MHz/LRCK 48 kHz/64 BCK per frame,
+periksa edge dan alignment dengan logic analyzer; ukur jitter dengan
+osiloskop sekitar 200 MHz bandwidth atau lebih dengan persistence/histogram;
+dengarkan kiri 1 kHz dan kanan 2 kHz lewat line-level (jangan langsung ke
+headphone); jika tersedia, rekam output analog untuk FFT/sideband dan J-test.
+Perkiraan 66 mVrms pada −30 dBFS hanya berlaku bila output modul benar-benar
+2,1 Vrms pada 0 dBFS; level modul ini **belum diverifikasi**. Pantau sekitar
+1000 blok DMA/detik dan TXSTALL selama 10 menit; uji reset berulang serta
+enumerasi/echo USB sambil nada berjalan. Seluruh hasil tersebut **belum diuji
+di perangkat**.
+
 ## (P) Berlaku sebagai konsep portabel
 
 - **RBJ biquad dan Direct Form II.** Persamaan/algoritma biquad dapat

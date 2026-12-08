@@ -1,42 +1,52 @@
 # Arsitektur Rencana RP2350
 
-**Status: rencana dokumentasi.** Belum ada firmware, build, pengujian
-perangkat, pemilihan pin, atau wiring RP2350 yang terverifikasi. Semua blok
-di bawah adalah sasaran untuk riset port, bukan klaim implementasi.
+**Status per 2026-12-09:** firmware bring-up tahap 1 dan USB UAC2 + CDC tahap
+2 ada di `main`. Branch eksperimen `fw/stage3a-i2s-tone` juga memuat nada uji
+I2S 48 kHz dan lulus build pada commit
+`5201365ce7aaa357be76cd01ca9a8092b09a9a89`. Firmware tahap 3a **belum diuji
+di perangkat**; wiring dan sinyal fisik tetap tidak terverifikasi. Detail
+build dan batas bukti ada di [firmware/README.md](../firmware/README.md) dan
+[KNOWLEDGE.md](KNOWLEDGE.md).
 
 ## Sasaran sistem
 
 - Board target: Waveshare RP2350-Plus; spesifikasi produsen yang dilaporkan
   dan batas verifikasinya dicatat di [KNOWLEDGE.md](KNOWLEDGE.md).
-- Output audio yang direncanakan: PCM5102A melalui PIO I2S.
-- USB yang direncanakan: UAC2 untuk audio dan CDC-ACM untuk kontrol.
-- Format sampel, alternate setting, endpoint, ukuran paket/FIFO, timing I2S,
-  pin, serta sumber clock belum diputuskan untuk implementasi target.
+- Output target akhir: PCM5102A melalui PIO I2S.
+- USB tahap 2: UAC2 playback-only dan CDC-ACM; host audio OUT diterima tetapi
+  belum dialirkan ke I2S.
+- Nada uji mandiri tahap 3a: PCM24 stereo dalam slot 32-bit, 48 kHz saja,
+  `clk_sys` yang disyaratkan 150 MHz, PIO 6,144 MHz dan divider
+  `24 + 106/256`. Pin rencana menurut pengguna: BCK=GP2, LRCK=GP3, DIN=GP4.
+- Jalur USB audio ke DSP/I2S, sample rate lain, DSP, OLED, serta tombol belum
+  diimplementasikan. Wiring Pico belum diuji secara fisik.
 
-## Jalur sinyal konseptual
+## Implementasi tahap ini dan jalur target
 
 ```text
-USB UAC2 OUT (format/rate belum ditetapkan)
-  -> penerimaan dan buffer yang dirancang untuk stack USB target
-  -> konversi sampel ke representasi DSP
-  -> biquad float pada Cortex-M33
-  -> output buffer dan DMA/PIO yang diriset
-  -> PIO I2S
-  -> PCM5102A
+Firmware tahap 2:
+USB UAC2 OUT -> task penerimaan/discard (belum diteruskan ke DAC)
+
+Eksperimen tahap 3a pada fw/stage3a-i2s-tone:
+tabel sinus -> buffer SRAM -> DMA ping-pong -> PIO I2S -> PCM5102A
+
+Arsitektur produk yang masih direncanakan:
+USB UAC2 OUT -> buffer audio -> DSP biquad -> output DMA/PIO -> PCM5102A
 
 USB CDC-ACM
   -> framing JSON yang didokumentasikan di PROTOCOL.md
-  -> perubahan konfigurasi DSP yang tersinkron
+  -> kontrol (integrasi dengan state DSP target belum dikerjakan)
 ```
 
-Jalur ini belum dibangun. PIO/DMA, penanganan underrun, sinkronisasi clock,
-format PCM, batas buffer, serta relasi pin BCK/LRCK harus diteliti sebelum
-menetapkan implementasi. Jangan menyimpulkan pinout dari diagram ini.
+Nada uji PIO/DMA sudah dibangun, tetapi belum diuji di board. Implementasi
+belum membuktikan timing, urutan kanal, wiring, kualitas analog, atau ketahanan
+underrun. Jangan menyamakan generator nada mandiri dengan streaming audio USB.
 
 ## Pembagian kerja dua core (rencana)
 
-Pembagian berikut adalah hipotesis arsitektur, bukan penempatan task yang
-sudah diuji:
+Firmware bring-up saat ini tidak menetapkan pembagian kerja dua core atau
+menggunakan core kedua secara eksplisit; beban CPU belum diukur. Pembagian
+berikut adalah hipotesis arsitektur, bukan penempatan task yang sudah diuji:
 
 | Core rencana | Tanggung jawab |
 |---|---|
@@ -55,8 +65,8 @@ strategi sebelum bring-up USB dan profiling.
   CPU pada target.
 - Perubahan parameter dari CDC dan antarmuka lokal perlu menghasilkan satu
   konfigurasi konsisten. Nomor revisi konfigurasi (`rev`) dan `get_status`
-  merupakan arah yang diputuskan, tetapi belum memiliki desain terverifikasi
-  atau implementasi.
+  adalah usulan yang belum diputuskan pengguna, belum memiliki desain
+  terverifikasi, dan belum diimplementasikan.
 - Urutan smoothing yang direncanakan dicatat di
   [PROGRESS.md](PROGRESS.md). Audio realtime harus memakai buffer/state yang
   sudah disiapkan; tidak melakukan alokasi dinamis, logging, atau operasi
@@ -68,8 +78,11 @@ strategi sebelum bring-up USB dan profiling.
 
 - `docs/PROTOCOL.md` mendeskripsikan perilaku legacy CDC sebagai acuan; itu
   bukan bukti stack USB target menyediakan framing atau endpoint yang sama.
-- USB UAC2 + CDC harus diriset dan dibawa naik bertahap pada SDK/stack target.
-  Jangan mengubah descriptor, PID, ukuran paket/FIFO, timing audio, atau format
+- Enumerasi USB UAC2 + CDC dan echo sederhana sudah diimplementasikan pada
+  tahap 2; pengguna melaporkan visibilitas host pada 2026-12-08. Audio OUT
+  belum masuk jalur I2S. Log/penolakan sample rate belum seluruhnya
+  dikonfirmasi lewat pengujian.
+- Jangan mengubah descriptor, PID, ukuran paket/FIFO, timing audio, atau format
   CDC JSON tanpa persetujuan pengguna.
 - Kebutuhan endpoint HID Consumer Control untuk volume host masih berupa ide
   yang belum diteliti. Jangan menganggapnya tersedia atau menambahkannya ke
@@ -86,13 +99,14 @@ strategi sebelum bring-up USB dan profiling.
   pengguna**, dan **hipotesis**. Sampai bukti tersedia, status target adalah
   **tidak terverifikasi**.
 
-## Pertanyaan riset sebelum implementasi
+## Pertanyaan tersisa sebelum streaming audio USB dan DSP
 
-1. Dukungan UAC2 + CDC dan batas endpoint pada SDK/stack USB RP2350 yang dipilih.
-2. Format audio awal yang disepakati, clock 48 kHz, dan cara memvalidasi
-   penerimaan paket tanpa mengubah descriptor secara spekulatif.
-3. Hubungan PIO, DMA, GPIO, BCK/LRCK, dan clock PCM5102A.
-4. Kepemilikan clock recovery, ukuran buffer, dan strategi underrun.
-5. Budget DSP terukur pada sample rate/blok target dan cara sinkronisasi config.
-6. Jalur log/debug tanpa mengganggu UAC2, termasuk kemungkinan CDC kedua atau
-   UART eksternal.
+1. Verifikasi perangkat untuk enumerasi UAC2 + CDC, GET/SET rate, dan log UART.
+2. Verifikasi fisik mapping GP2/GP3/GP4 dan timing BCK/LRCK/DIN tahap 3a.
+3. Hubungkan aliran UAC2 OUT dengan format PCM yang disetujui ke buffer I2S;
+   pertahankan descriptor/PID tanpa perubahan yang tidak disetujui.
+4. Kepemilikan clock recovery, ukuran buffer/cushion, dan strategi underrun
+   saat audio USB benar-benar mengalir.
+5. Budget DSP terukur pada sample rate/blok target dan sinkronisasi konfigurasi.
+6. Jalur log/debug tanpa mengganggu UAC2, termasuk UART eksternal yang
+   digunakan pada tahap bring-up.

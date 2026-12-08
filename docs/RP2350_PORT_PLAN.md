@@ -56,15 +56,19 @@ mengikuti HID Usage Tables dan dites per host [R17].
 
 ### Sinkronisasi audio
 
-- Pilihan awal yang disarankan untuk DAC dengan clock I2S lokal adalah **UAC2
-  asynchronous sink dengan explicit feedback endpoint**. Endpoint feedback
-  memberi host laju sampel yang diterima sink; TinyUSB menjelaskan UAC2 memakai
-  nilai feedback 16.16 empat byte dan menyediakan contoh speaker dengan
-  feedback berbasis level FIFO [R7][R8].
-- Mode adaptive mengharuskan sink menyesuaikan laju penerimaan/clock audio ke
-  laju host. Untuk I2S yang berjalan dari clock sistem lokal, asynchronous +
-  feedback lebih cocok sebagai hipotesis awal daripada mengubah clock I2S agar
-  mengikuti host. Algoritma feedback dan kestabilan FIFO tetap perlu diuji.
+- **Keputusan tahap 2:** UAC2 playback-only adaptive tanpa endpoint feedback,
+  44.1/48 kHz, PCM24 packed stereo, dan CDC-ACM. Descriptor saat ini adalah
+  bring-up enumerasi; aliran audio USB belum diteruskan ke DAC. Rate lain
+  harus ditolak oleh firmware; perilaku aktual dan log USB belum dikonfirmasi
+  seluruhnya di perangkat.
+- Usulan awal asynchronous sink dengan explicit feedback **tidak dipilih**
+  untuk tahap ini. Eksperimen feedback terpisah masih dapat diteliti nanti
+  dengan persetujuan dan PID baru. TinyUSB menjelaskan UAC2 menggunakan nilai
+  feedback 16.16 empat byte dan menyediakan contoh speaker dengan feedback
+  berbasis level FIFO [R7][R8]; itu bukan profil yang sedang dibangun.
+- Untuk mode adaptive, relasi antara laju host dan clock I2S baru bisa
+  diverifikasi saat streaming nyata. Tahap 3a memakai clock I2S lokal untuk
+  nada mandiri dan belum menguji sinkronisasi ke USB.
 - Contoh TinyUSB `uac2_speaker_fb` saat ini menampilkan UAC1 pada full-speed
   dan UAC2 pada high-speed, serta hanya 16-bit. Dokumentasi driver menyatakan
   dukungan UAC2 secara umum, tetapi contoh itu **bukan bukti** bahwa kombinasi
@@ -90,16 +94,17 @@ Keempat ukuran maksimum berada di bawah 1023 byte. Ini hanya hitungan payload;
 enumerasi, bandwidth gabungan, timing host, descriptor, dan implementasi TinyUSB
 belum diuji.
 
-Pemetaan endpoint **konseptual** berikut memberi gambaran jumlah dan payload,
-bukan descriptor final:
+Pemetaan endpoint **konseptual** berikut memberi gambaran kemungkinan jumlah
+dan payload, bukan descriptor final atau profil tahap 2. Feedback dan HID pada
+tabel adalah opsi eksperimen yang belum dipilih:
 
 | Endpoint | Arah dan fungsi | Maksimum asumsi |
 |---|---|---:|
 | EP1 | CDC bulk IN + OUT | 64 + 64 byte |
 | EP2 | Notifikasi CDC IN | 8 byte |
 | EP3 | UAC2 audio isochronous OUT | 576 byte |
-| EP4 | UAC2 explicit feedback IN | 4 byte |
-| EP5 | HID Consumer Control interrupt IN | 8 byte |
+| EP4 | UAC2 explicit feedback IN, opsi eksperimen terpisah | 4 byte |
+| EP5 | HID Consumer Control interrupt IN, belum dipilih | 8 byte |
 | **Total payload non-EP0** | 5 nomor endpoint; 6 arah | **724 byte** |
 
 Di `usb_dpram.h`, `USB_DPRAM_SIZE` adalah 4096 dan
@@ -139,30 +144,49 @@ JSON CDC tetap memerlukan persetujuan.
   44.1, 48, 88.2, dan 96 kHz.
 - PCM5102A memiliki PLL internal yang menghasilkan SCK dengan referensi BCK;
   TI menyebut penggunaan 3-wire I2S tanpa system clock eksternal [R12]. Rencana
-  adalah tidak mengirim MCLK eksternal. Hubungkan pin SCK ke GND hanya setelah
-  memastikan strap/mode pada datasheet PCM5102A Rev. C serta skematik modul
-  yang dipakai; modul fisik belum diperiksa.
-- Nada uji tahap 3a memilih `clk_sys=150 MHz`, SM PIO rata-rata 6.144 MHz
-  (`2 x BCK`), divider `24 + 106/256`, BCK nominal 3.072 MHz, dan LRCK 48 kHz.
-  Hitungan divider tepat secara rata-rata: `150000000 * 256 / 6144000 = 6250`,
-  atau 24 + 106/256. Nilai ini menghasilkan 3125 siklus `clk_sys` per frame
-  pada 48 kHz. Implementasi memeriksa relasi clock dengan static assertions;
-  hasil clock fisik belum diukur.
-- Divider pecahan menjadwalkan interval 24/25 siklus sistem. Perkiraan jitter
-  tepi hingga sekitar satu siklus sistem (6,67 ns) dan pola berulang adalah
-  analisis desain, bukan hasil ukur. Logic analyzer 24 MHz dapat memeriksa
-  frekuensi/urutan/fase kasar, tetapi tidak mengukur jitter tersebut; gunakan
-  osiloskop bandwidth memadai untuk histogram tepi. Dampak jitter pada audio
-  **tidak terverifikasi**. Rujukan prinsip pembagi PIO: RP2350 datasheet [R6];
-  halaman khusus untuk rumus/implementasi divider belum dicatat.
-- `clk_sys=147.456 MHz` dengan divider bulat 24 tetap alternatif eksperimen
-  terpisah, bukan konfigurasi tahap 3a. Tidak ada keputusan untuk 44.1 kHz.
-- Calon clock 44.1 kHz (135.4752 MHz) dan 48 kHz (147.456 MHz) berbeda.
-  Jika masing-masing keluarga memakai clock bersih tersebut, pergantian
-  keluarga sample rate memerlukan rekonfigurasi PLL `clk_sys` dan penghentian
-  DSP/I2S sesaat. Alternatifnya adalah satu `clk_sys` tetap dan pembagi PIO
-  pecahan untuk kedua keluarga; jitter tepi BCK dari pembagi pecahan harus
-  diukur. Ini keputusan terbuka; dokumen ini tidak memilih salah satu opsi.
+  adalah tidak mengirim MCLK eksternal. Pengguna melaporkan modul dipasang
+  dengan SCK ke GND, FMT ke GND, XSMT ke 3,3 V; FLT/DEMP dibiarkan seperti
+  sebelumnya. Ini laporan konfigurasi modul, bukan verifikasi wiring pada Pico.
+- **Pilihan tahap 3a:** hanya 48 kHz, `clk_sys=150 MHz`, state machine PIO
+  rata-rata 6,144 MHz (`2 x BCK`), divider `24 + 106/256`, BCK nominal
+  3,072 MHz, LRCK 48 kHz. Implementasi memakai dua instruksi PIO per bit dan
+  side-set dua pin: GP2=BCK (bit 0), GP3=LRCK (bit 1), GP4=DIN. Satu slot
+  kanal berisi 24 bit PCM valid diikuti 8 bit nol, MSB-first; stereo memakai
+  64 BCK per frame. Program merupakan adaptasi `audio_i2s.pio` dari
+  pico-extras; header sumber mempertahankan atribusi dan SPDX BSD-3-Clause.
+- Alasan desain memilih 2× BCK: satu instruksi untuk fase rendah dan satu
+  untuk fase tinggi memberi duty-cycle nominal 50%, tanpa delay tambahan
+  dalam setiap periode BCK. Margin nominal dari tepi data ke tepi sampling
+  berikutnya adalah setengah periode BCK, sekitar 162,8 ns. Pada 4× BCK,
+  SM 12,288 MHz dengan divider `12 + 53/256` juga mewakili rata-rata BCK yang
+  sama, tetapi memberi
+  resolusi langkah divider lebih kasar (sekitar 320 ppm dibanding 160 ppm
+  untuk 2×) dan instruksi tambahan yang tidak dibutuhkan oleh rancangan ini.
+  Semua angka ini analisis/hitungan; timing listrik PCM5102A dan duty tepi
+  aktual belum diuji.
+- Relasi divider 2× tepat secara rata-rata:
+  `150000000 * 256 / 6144000 = 6250`, yaitu `24 + 106/256`. Static assertions
+  di firmware juga memeriksa 3125 siklus `clk_sys` per frame pada 48 kHz dan
+  relasi `SM clock = 2 * 64 * Fs`. Firmware mengharuskan `clk_sys` tepat
+  150 MHz saat inisialisasi I2S, tetapi fungsi I2S tidak mengatur clock itu.
+- Divider pecahan menjadwalkan interval 24/25 siklus sistem. `106/256`
+  disederhanakan menjadi `53/128`, sehingga pola pembagi berulang setiap 128
+  siklus state machine (satu frame pada konfigurasi ini). Pergeseran tepi
+  hingga sekitar satu siklus sistem (6,67 ns) adalah perkiraan aritmetis,
+  bukan hasil ukur. Logic analyzer 24 MHz cukup untuk frekuensi, urutan, dan
+  fase kasar, bukan jitter tersebut; ukur jitter tepi dengan osiloskop
+  bandwidth memadai. Dampaknya terhadap audio **tidak terverifikasi**.
+  Prinsip pembagi PIO dirujuk ke RP2350 datasheet [R6]; nomor halaman rumus
+  divider belum dicatat.
+- `clk_sys=147.456 MHz` dengan divider bulat 24 adalah alternatif eksperimen
+  terpisah untuk 48 kHz, bukan konfigurasi yang dipilih. 44.1 kHz belum
+  dipilih atau diimplementasikan; kandidat clock historis tidak boleh
+  dianggap sebagai keputusan.
+- Dalam program PIO, LRCK berubah satu BCK sebelum MSB; DIN diperbarui saat
+  tepi turun dan seharusnya dicuplik PCM5102A pada tepi naik berikutnya.
+  Nilai setup/hold dan nomor halaman datasheet PCM5102A Rev. C belum dicatat;
+  angka tersebut harus diambil dari datasheet sebelum menyatakan timing cocok.
+  Bentuk sinyal fisik dan timing board belum diukur.
 - Drift sekitar 25 ppm hanya **dilaporkan pada ESP32-S3** dan bukan karakteristik
   yang boleh diasumsikan pada RP2350. Ukur rasio clock I2S terhadap USB/SOF,
   perubahan fill FIFO, dan feedback yang dikirim; korelasikan dengan

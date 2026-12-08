@@ -11,6 +11,11 @@ belum diuji di perangkat. Audio USB belum dialirkan ke D/A. Wiring Pico tetap
 **tidak terverifikasi secara fisik**. Klaim spesifikasi produsen, risiko, dan
 batas buktinya dirangkum di [KNOWLEDGE.md](KNOWLEDGE.md).
 
+Build tahap 3a memakai Pico SDK 2.3.1 dan Arm GNU Toolchain 15.2.Rel1;
+`.text` 37.688 B, `.data` 0 B, `.bss` 4.508 B, UF2 68.096 B. Kode I2S
+terakhir diintegrasikan pada commit `5201365ce7aaa357be76cd01ca9a8092b09a9a89`;
+status rinci build dan tes ada di [firmware/README.md](../firmware/README.md).
+
 ## Peta repositori
 
 - [`README.md`](../README.md) — pengantar singkat dan status proyek.
@@ -94,7 +99,6 @@ Item berikut **belum dikerjakan**:
 
 ## Langkah berikutnya
 
-Langkah berikutnya setelah branch tahap 3a tersedia adalah tes perangkat nada
-I2S dan pencatatan hasil oleh pengguna; jangan mengklaim hasil sebelum ada
-laporan. Rencana port dan keputusan teknis ada di
-[RP2350_PORT_PLAN.md](RP2350_PORT_PLAN.md).
+Langkah berikutnya adalah tes perangkat nada I2S tahap 3a dan pencatatan hasil
+oleh pengguna; jangan mengklaim hasil sebelum ada laporan. Rencana port dan
+keputusan teknis ada di [RP2350_PORT_PLAN.md](RP2350_PORT_PLAN.md).

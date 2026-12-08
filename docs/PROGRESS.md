@@ -11,7 +11,9 @@
 - Build Pico SDK tahap 1: **lulus**; lihat hasil build di
   [firmware/README.md](../firmware/README.md).
 - Nada uji I2S 48 kHz tahap 3a pada branch `fw/stage3a-i2s-tone`:
-  **terbuild; belum diuji di perangkat**. Audio USB ke DAC belum
+  commit kode `5201365ce7aaa357be76cd01ca9a8092b09a9a89`, **terbuild; belum
+  diuji di perangkat**. Artefak dan ukuran: lihat
+  [firmware/README.md](../firmware/README.md). Audio USB ke DAC belum
   diimplementasikan.
 - Verifikasi perangkat RP2350, pinout, dan wiring: **belum dilakukan**.
 - Dokumen ini memisahkan status desain, build, dan tes perangkat; tidak ada
@@ -20,7 +22,9 @@
 ## Roadmap
 
 1. Riset port: SDK/stack USB, PIO I2S, DMA, clocking, debug, dan validasi
-   pinout/wiring — **belum dikerjakan**.
+   pinout/wiring — **sebagian dikerjakan** untuk enumerasi USB dan nada uji
+   48 kHz; riset jalur audio USB/DSP serta verifikasi pinout/wiring tetap
+   tertunda.
 2. Bring-up USB UAC2 + CDC: perangkat audio Playback, port COM, echo CDC,
    serta format 44.1/48 kHz **dilaporkan terlihat oleh pengguna; belum
    diverifikasi independen**. Audio mengalir, Android, 88.2/96 kHz, dan
@@ -60,7 +64,8 @@
    2026-12-08; belum diverifikasi independen**. Log UART tidak dapat
    dipastikan.
 3. Bring-up tahap 3a (nada uji mandiri I2S, 48 kHz): **build lulus** pada
-   branch `fw/stage3a-i2s-tone`; **belum diuji di perangkat**.
+   branch `fw/stage3a-i2s-tone`, commit
+   `5201365ce7aaa357be76cd01ca9a8092b09a9a89`; **belum diuji di perangkat**.
 
 ## Tes perangkat yang tertunda
 
