@@ -3,6 +3,7 @@ cmake_minimum_required(VERSION 3.13)
 set(PICO_BOARD waveshare_rp2350_plus_16mb CACHE STRING "Pico board" FORCE)
 set(PICO_PLATFORM rp2350-arm-s CACHE STRING "RP2350 ARM Cortex-M33 platform" FORCE)
 set(PICO_COMPILER pico_arm_cortex_m33_gcc CACHE STRING "Pico SDK ARM Cortex-M33 GCC toolchain" FORCE)
+set(PICO_TINYUSB_PATH "${CMAKE_CURRENT_LIST_DIR}/third_party/tinyusb" CACHE PATH "Pinned TinyUSB source" FORCE)
 
 include(pico_sdk_import.cmake)
 
@@ -36,7 +37,10 @@ add_executable(pico_dac_stage1
 target_link_libraries(pico_dac_stage1
     pico_stdlib
     hardware_clocks
+    tinyusb_device
 )
+
+target_include_directories(pico_dac_stage1 PRIVATE ${CMAKE_CURRENT_LIST_DIR})
 
 pico_enable_stdio_uart(pico_dac_stage1 1)
 pico_enable_stdio_usb(pico_dac_stage1 0)
