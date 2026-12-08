@@ -3,8 +3,9 @@
 ## Snapshot
 
 - **Phase 0 — Bootstrap dokumentasi dan tata kerja: selesai.**
-- Firmware bring-up tahap 1 tersedia; fitur produk RP2350 berikutnya belum
-  dibuat.
+- Firmware bring-up tahap 1 dan dukungan enumerasi USB tahap 2 tersedia.
+- Perangkat audio Playback, port COM, echo CDC, serta format 44.1/48 kHz
+  dilaporkan terlihat oleh pengguna pada tahap 2; belum diverifikasi independen.
 - Firmware bring-up tahap 1: **lulus di perangkat (laporan pengguna dari log
   UART), GP15 belum dites**.
 - Build Pico SDK tahap 1: **lulus**; lihat hasil build di
@@ -17,8 +18,10 @@
 
 1. Riset port: SDK/stack USB, PIO I2S, DMA, clocking, debug, dan validasi
    pinout/wiring — **belum dikerjakan**.
-2. Bring-up USB UAC2 + CDC dan verifikasi enumerasi di host —
-   **belum dikerjakan**.
+2. Bring-up USB UAC2 + CDC: perangkat audio Playback, port COM, echo CDC,
+   serta format 44.1/48 kHz **dilaporkan terlihat oleh pengguna; belum
+   diverifikasi independen**. Audio mengalir, Android, 88.2/96 kHz, dan
+   feedback **belum diuji**.
 3. Audio 48 kHz PCM5102A melalui PIO I2S; ukur underrun dan penerimaan data —
    **belum dikerjakan**.
 4. DSP biquad float pada M33; ukur budget dan worst-case di perangkat —
@@ -48,13 +51,19 @@
 
 1. Bring-up tahap 1 (clock dan UART): **lulus di perangkat (laporan pengguna
    dari log UART), GP15 belum dites**.
-2. Bring-up tahap 2 (USB UAC2 + CDC): **belum dikerjakan**.
+2. Bring-up tahap 2 (USB UAC2 + CDC): perangkat audio Playback, port COM,
+   echo CDC, dan format 44.1/48 kHz **dilaporkan terlihat pengguna pada
+   2026-12-08; belum diverifikasi independen**. Log UART tidak dapat
+   dipastikan.
 
 ## Tes perangkat yang tertunda
 
 - Verifikasi fisik board, pinout, wiring, level tegangan, dan koneksi PCM5102A —
   **belum dikerjakan**.
-- Enumerasi USB UAC2 + CDC pada host yang dituju — **belum dikerjakan**.
+- Audio USB mengalir ke DAC, serta pengujian Android, 88.2/96 kHz, dan
+  endpoint feedback — **belum dikerjakan**.
+- GET/SET rate, penolakan rate di luar 44.1/48 kHz, serta log event USB di
+  UART — **belum dikonfirmasi dari tes perangkat**.
 - Streaming 48 kHz sambil memantau `rx_delta`/counter penerimaan, underrun,
   cushion output, dan kualitas audio — **belum dikerjakan**.
 - Perubahan state bersamaan dari CDC/app dan kontrol OLED; pastikan state

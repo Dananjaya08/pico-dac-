@@ -4,11 +4,12 @@
 
 Pico DAC adalah proyek port USB DAC + DSP ke Waveshare RP2350-Plus. Sasaran:
 PCM5102A lewat PIO I2S serta USB UAC2 + CDC-ACM. Firmware bring-up tahap 1
-sudah terbuild dan dinyatakan lulus di perangkat berdasarkan laporan pengguna
-dari log UART; GP15 belum dites. Tahap 2 (USB UAC2 + CDC) belum dikerjakan.
-Pinout dan wiring board selain laporan tahap 1 **tidak terverifikasi**. Klaim
-spesifikasi produsen, risiko, dan batas buktinya dirangkum di
-[KNOWLEDGE.md](KNOWLEDGE.md).
+sudah terbuild dan dilaporkan lulus pengguna dari log UART; GP15 belum dites.
+Dukungan USB UAC2 + CDC tahap 2 sudah terbuild. Pengguna melaporkan perangkat
+audio Playback, port COM, echo CDC, serta format 44.1/48 kHz terlihat pada
+2026-12-08; hasil ini belum diverifikasi independen. Audio belum dialirkan ke
+D/A. Pinout dan wiring board tetap **tidak terverifikasi**. Klaim spesifikasi
+produsen, risiko, dan batas buktinya dirangkum di [KNOWLEDGE.md](KNOWLEDGE.md).
 
 ## Peta repositori
 
@@ -76,15 +77,16 @@ Item berikut **belum dikerjakan**:
 
 - Verifikasi board, pinout, wiring, level tegangan, dan sambungan PCM5102A.
 - Riset derau catu daya dan jalur audio.
-- Bring-up USB UAC2 + CDC dan enumerasi host.
+- Konfirmasi independen enumerasi USB UAC2 + CDC dan perilaku GET/SET rate.
 - Streaming 48 kHz melalui PIO I2S, termasuk penerimaan USB, underrun, dan
   kualitas audio.
 - Profil DSP float dan beban worst-case di M33.
 - Sinkronisasi perubahan state dari CDC/app dan OLED.
-- Uji sample-rate tambahan 88.2/96 kHz setelah tahap dasar disetujui.
+- Uji Android, sample-rate 88.2/96 kHz, dan feedback endpoint.
 - Riset endpoint, PID, dan perilaku host untuk HID Consumer Control.
 
 ## Langkah berikutnya
 
-Lanjutkan ke tahap 2, bring-up USB UAC2 + CDC, mengikuti
-[RP2350_PORT_PLAN.md](RP2350_PORT_PLAN.md).
+Setelah pengguna menggabungkan tahap 2 ke `main`, lakukan Langkah 0 untuk
+tahap 3a (nada uji I2S ke PCM5102A) dan tunggu konfirmasi sebelum menulis kode.
+Rencana port ada di [RP2350_PORT_PLAN.md](RP2350_PORT_PLAN.md).

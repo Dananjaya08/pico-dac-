@@ -2,8 +2,9 @@
 
 Tahap ini menambahkan dukungan enumerasi UAC2 playback-only dan CDC-ACM, selain
 mempertahankan telemetry UART dan indikator tahap 1. Belum ada keluaran audio,
-I2S, DSP, atau OLED; paket audio USB yang diterima hanya dibuang. Firmware ini
-belum diuji pada perangkat fisik.
+I2S, DSP, atau OLED; paket audio USB yang diterima hanya dibuang. Hasil uji
+perangkat tahap 2 dilaporkan pengguna pada 2026-12-08 dan belum diverifikasi
+secara independen.
 
 ## Target dan toolchain
 
@@ -61,18 +62,17 @@ UF2 diabaikan Git.
 
 - UAC2 playback-only adaptive, stereo PCM24 packed, 44.1/48 kHz, tanpa
   endpoint feedback.
-- Implementasi CDC-ACM mencakup echo sederhana; belum diuji di perangkat.
-- Rate selain 44.1/48 kHz ditolak. Mount, unmount, suspend, resume, alternate
-  setting, serta permintaan GET/SET rate dicatat lewat UART.
+- Implementasi CDC-ACM mencakup echo sederhana.
+- Kode dirancang menolak rate selain 44.1/48 kHz. Mount, unmount, suspend,
+  resume, alternate setting, serta permintaan GET/SET rate dicatat lewat UART;
+  penolakan rate dan log UART belum dikonfirmasi pada tes perangkat.
 - Audio OUT hanya dibaca lalu dibuang; tidak ada jalur audio ke DAC.
 - VID `0xCAFE` dan PID `0xDACC` adalah ID pengembangan sementara, bukan untuk
   distribusi, dan dapat bertabrakan dengan perangkat lain. Filter app Windows
   `VID_303A&PID_8104` tetap belum diubah; penyesuaiannya pekerjaan terpisah.
 
-Pemeriksaan host yang direncanakan: lihat perangkat audio dan port COM di
-Device Manager, jalankan `pnputil /enum-devices /connected`, dan buka
-`mmsys.cpl`. Enumerasi host, echo CDC, permintaan rate, serta penolakan rate
-belum diuji di perangkat.
+Untuk pemeriksaan host, lihat perangkat audio dan port COM di Device Manager,
+jalankan `pnputil /enum-devices /connected`, dan buka `mmsys.cpl`.
 
 ## Hasil build tahap 2
 
@@ -81,9 +81,23 @@ belum diuji di perangkat.
 - Ukuran: `.text` 35.200 byte, `.bss` 3.304 byte, UF2 62.976 byte
 - Tidak ada warning atau error kompilasi.
 - `picotool info` mengenali UF2 sebagai RP2350 ARM Secure.
-- **build lulus; enumerasi belum diuji di perangkat**
+- **build lulus; perangkat audio, port COM, echo CDC, dan format 44.1/48 kHz
+  terlihat menurut laporan pengguna; belum diverifikasi independen**
 
-## Hasil tes perangkat
+## Hasil tes perangkat tahap 2
+
+Tanggal 2026-12-08. Ini **laporan pengguna**, bukan pengukuran independen:
+
+- Perangkat audio terlihat di Playback Windows: ya.
+- Port COM CDC muncul: ya.
+- Echo CDC berhasil: ya.
+- Format 44.1 kHz dan 48 kHz terlihat di Windows: ya.
+- Log UART USB: tidak dapat dipastikan dari laporan yang tersedia.
+- Belum diuji: audio mengalir, Android, 88.2/96 kHz, dan endpoint feedback.
+
+ID USB masih sementara: `0xCAFE:0xDACC`.
+
+## Hasil tes perangkat tahap 1
 
 Tanggal 2026-12-08. Commit yang diflash: **tidak dicatat**. Catatan berikut
 berasal dari **laporan pengguna dari log UART**, bukan pengukuran independen:
