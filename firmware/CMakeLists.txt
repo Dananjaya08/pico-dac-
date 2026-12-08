@@ -32,6 +32,7 @@ pico_sdk_init()
 
 add_executable(pico_dac_stage3a
     src/main.c
+    src/i2s_tone_samples.c
     src/usb_descriptors.c
     src/usb_device.c
 )
