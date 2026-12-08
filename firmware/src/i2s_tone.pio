@@ -1,0 +1,22 @@
+;
+; Copyright (c) 2020 Raspberry Pi (Trading) Ltd.
+; SPDX-License-Identifier: BSD-3-Clause
+;
+; Adapted from pico-extras src/rp2_common/pico_audio_i2s/audio_i2s.pio.
+; The two channel words are shifted MSB-first in 32-bit I2S slots.
+
+.program i2s_tone
+.side_set 2
+
+bitloop1:
+    out pins, 1       side 0b10
+    jmp x-- bitloop1  side 0b11
+    out pins, 1       side 0b00
+    set x, 30         side 0b01
+
+bitloop0:
+    out pins, 1       side 0b00
+    jmp x-- bitloop0  side 0b01
+    out pins, 1       side 0b10
+public entry_point:
+    set x, 30         side 0b11

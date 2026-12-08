@@ -7,6 +7,7 @@
 #include "pico/stdlib.h"
 #include "tusb.h"
 #include "usb_device.h"
+#include "i2s_tone_config.h"
 
 #define INDICATOR_GPIO 15u
 
