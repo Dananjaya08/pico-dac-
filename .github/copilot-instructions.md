@@ -1,9 +1,10 @@
 # Panduan Agen — Pico DAC
 
-Pico DAC adalah dokumentasi dan rencana port USB DAC + DSP ke Waveshare
-RP2350-Plus. Target yang direncanakan adalah output PCM5102A melalui PIO I2S
-dan USB UAC2 + CDC-ACM. Proyek masih pada tahap dokumentasi; firmware belum
-dibuat. Pinout dan wiring board belum terverifikasi. Basis ESP32-S3 hanya
+Pico DAC adalah proyek port USB DAC + DSP ke Waveshare RP2350-Plus. Firmware
+bring-up tahap 1 dan enumerasi USB tahap 2 ada di `main`; branch
+`fw/stage3a-i2s-tone` menambahkan nada uji 48 kHz melalui PIO I2S, sudah
+terbuild tetapi belum diuji di perangkat. Audio USB belum dialirkan ke DAC.
+Pinout dan wiring Pico belum terverifikasi secara fisik. Basis ESP32-S3 hanya
 dipertahankan sebagai titik pemulihan historis.
 
 Dokumen rujukan otoritatif: `AGENTS.md` di root repositori. Isi aturan ini

@@ -10,6 +10,9 @@
   UART), GP15 belum dites**.
 - Build Pico SDK tahap 1: **lulus**; lihat hasil build di
   [firmware/README.md](../firmware/README.md).
+- Nada uji I2S 48 kHz tahap 3a pada branch `fw/stage3a-i2s-tone`:
+  **terbuild; belum diuji di perangkat**. Audio USB ke DAC belum
+  diimplementasikan.
 - Verifikasi perangkat RP2350, pinout, dan wiring: **belum dilakukan**.
 - Dokumen ini memisahkan status desain, build, dan tes perangkat; tidak ada
   fitur target yang dinyatakan berfungsi.
@@ -22,8 +25,9 @@
    serta format 44.1/48 kHz **dilaporkan terlihat oleh pengguna; belum
    diverifikasi independen**. Audio mengalir, Android, 88.2/96 kHz, dan
    feedback **belum diuji**.
-3. Audio 48 kHz PCM5102A melalui PIO I2S; ukur underrun dan penerimaan data —
-   **belum dikerjakan**.
+3. Audio 48 kHz dari USB ke PCM5102A melalui PIO I2S; ukur underrun dan
+   penerimaan data — **belum dikerjakan**. Nada mandiri I2S tahap 3a sudah
+   terbuild pada branch eksperimen; tes perangkat tertunda.
 4. DSP biquad float pada M33; ukur budget dan worst-case di perangkat —
    **belum dikerjakan**.
 5. CDC + app: state dan kontrol tanpa desinkronisasi dengan kontrol lokal —
@@ -55,11 +59,15 @@
    echo CDC, dan format 44.1/48 kHz **dilaporkan terlihat pengguna pada
    2026-12-08; belum diverifikasi independen**. Log UART tidak dapat
    dipastikan.
+3. Bring-up tahap 3a (nada uji mandiri I2S, 48 kHz): **build lulus** pada
+   branch `fw/stage3a-i2s-tone`; **belum diuji di perangkat**.
 
 ## Tes perangkat yang tertunda
 
 - Verifikasi fisik board, pinout, wiring, level tegangan, dan koneksi PCM5102A —
   **belum dikerjakan**.
+- Nada 1 kHz kiri/2 kHz kanan, BCK/LRCK/DIN, jitter, TXSTALL, dan regresi USB
+  saat I2S aktif — **belum diuji di perangkat**.
 - Audio USB mengalir ke DAC, serta pengujian Android, 88.2/96 kHz, dan
   endpoint feedback — **belum dikerjakan**.
 - GET/SET rate, penolakan rate di luar 44.1/48 kHz, serta log event USB di

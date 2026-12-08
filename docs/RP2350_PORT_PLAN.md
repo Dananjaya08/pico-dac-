@@ -1,10 +1,11 @@
 # Rencana Riset Port RP2350
 
-**Status: rencana dokumen, bukan implementasi.** Disusun 2026-12-07.
-Tidak ada firmware yang dibuat, tidak ada build, dan tidak ada pengujian
-perangkat. Klaim spesifikasi chip merujuk ke dokumentasi resmi Raspberry Pi;
-dukungan board SDK tidak membuktikan pinout atau wiring fisik board. Jangan
-menganggap bagian usulan sebagai keputusan implementasi.
+**Status: dokumen rencana dengan pembaruan setelah implementasi tahap 3a.**
+Tahap 1/2 dan nada uji I2S 48 kHz pada branch `fw/stage3a-i2s-tone` telah
+terbuild; nada I2S belum diuji di perangkat dan bukan audio USB passthrough.
+Klaim spesifikasi chip merujuk ke dokumentasi resmi Raspberry Pi; dukungan
+board SDK tidak membuktikan pinout atau wiring fisik board. Jangan menganggap
+bagian rencana lain sebagai implementasi atau hasil verifikasi.
 
 ## 1. Toolchain dan target board
 
@@ -31,7 +32,7 @@ menganggap bagian usulan sebagai keputusan implementasi.
   cmake --build build
   ```
 
-  Belum dijalankan; saat ini repo Pico DAC masih dokumentasi.
+  Konfigurasi build nyata dicatat di [firmware/README.md](../firmware/README.md).
 - TinyUSB **0.21.0** adalah rilis upstream terbaru yang terverifikasi
   (2026-06-30) [R5]. Catatan rilis Pico SDK 2.3.1 menyatakan TinyUSB bawaan
   tidak diperbarui pada rilis tersebut dan menyebut `PICO_TINYUSB_PATH` untuk
@@ -141,18 +142,21 @@ JSON CDC tetap memerlukan persetujuan.
   adalah tidak mengirim MCLK eksternal. Hubungkan pin SCK ke GND hanya setelah
   memastikan strap/mode pada datasheet PCM5102A Rev. C serta skematik modul
   yang dipakai; modul fisik belum diperiksa.
-- Calon clock sistem yang bersih secara aritmetis: **135.4752 MHz** untuk
-  keluarga 44.1 kHz (`2.8224 MHz * 48`) dan **147.456 MHz** untuk keluarga
-  48 kHz (`3.072 MHz * 48`). Keduanya di bawah batas spesifikasi 150 MHz.
-  Jika program PIO menghasilkan satu periode BCK dalam dua siklus state
-  machine, pembagi 24 cocok untuk 44.1/48 kHz dan 12 untuk 88.2/96 kHz.
-  Bilangan ini berubah jika instruksi PIO per bit berbeda; konfigurasi PLL,
-  sumber clock, pembagi final, dan akurasi harus dibuktikan dengan pengukuran.
-- Pembagi PIO pecahan menghasilkan pembagian rata-rata melalui bit pecahan;
-  kemungkinan jitter periodik pada tepi BCK perlu diukur dengan logic analyzer
-  atau osiloskop. Bandingkan jitter untuk `clk_sys` 150 MHz dengan calon clock
-  integer tadi; jangan menyebut clock candidate sebagai pilihan final tanpa
-  pengukuran.
+- Nada uji tahap 3a memilih `clk_sys=150 MHz`, SM PIO rata-rata 6.144 MHz
+  (`2 x BCK`), divider `24 + 106/256`, BCK nominal 3.072 MHz, dan LRCK 48 kHz.
+  Hitungan divider tepat secara rata-rata: `150000000 * 256 / 6144000 = 6250`,
+  atau 24 + 106/256. Nilai ini menghasilkan 3125 siklus `clk_sys` per frame
+  pada 48 kHz. Implementasi memeriksa relasi clock dengan static assertions;
+  hasil clock fisik belum diukur.
+- Divider pecahan menjadwalkan interval 24/25 siklus sistem. Perkiraan jitter
+  tepi hingga sekitar satu siklus sistem (6,67 ns) dan pola berulang adalah
+  analisis desain, bukan hasil ukur. Logic analyzer 24 MHz dapat memeriksa
+  frekuensi/urutan/fase kasar, tetapi tidak mengukur jitter tersebut; gunakan
+  osiloskop bandwidth memadai untuk histogram tepi. Dampak jitter pada audio
+  **tidak terverifikasi**. Rujukan prinsip pembagi PIO: RP2350 datasheet [R6];
+  halaman khusus untuk rumus/implementasi divider belum dicatat.
+- `clk_sys=147.456 MHz` dengan divider bulat 24 tetap alternatif eksperimen
+  terpisah, bukan konfigurasi tahap 3a. Tidak ada keputusan untuk 44.1 kHz.
 - Calon clock 44.1 kHz (135.4752 MHz) dan 48 kHz (147.456 MHz) berbeda.
   Jika masing-masing keluarga memakai clock bersih tersebut, pergantian
   keluarga sample rate memerlukan rekonfigurasi PLL `clk_sys` dan penghentian
@@ -317,13 +321,16 @@ disetujui sebelum implementasi; hingga itu, format CDC yang berlaku tetap
 
 ## 10. Tahap bring-up dan kriteria lolos
 
-Semua tahap berikut **belum dikerjakan**. Simpan log, commit, versi SDK/TinyUSB,
+Tahap 1/2 dan build nada uji tahap 3a telah dilakukan; tes hardware tahap 3a
+serta semua jalur audio berikut **belum terverifikasi atau belum dikerjakan**.
+Simpan log, commit, versi SDK/TinyUSB,
 descriptor, pin, alat ukur, dan hasil tes host/perangkat untuk setiap tahap.
 
 | Tahap | Pekerjaan | Kriteria lolos sebelum lanjut |
 |---:|---|---|
 | 1 | Indikator + clock | Definisi board Pico SDK 2.3.1 tidak menetapkan LED bawaan [R3]; gunakan log UART atau satu GPIO bebas sebagai indikator dan konfirmasi pilihan pin melalui diagram board. Clock terukur sesuai konfigurasi dan reset konsisten. |
 | 2 | USB enumerasi UAC2 + CDC | Enumerasi berulang pada Windows tanpa error; host membaca descriptor dan interface alternate setting; CDC kirim/terima JSON sesuai protokol yang disetujui. |
+| 3a | Nada uji mandiri 48 kHz ke PCM5102A | BCK/LRCK/DIN terukur; kiri 1 kHz/kanan 2 kHz terdengar pada keluaran line-level; TXSTALL nol selama 10 menit; regresi USB tetap lulus. Belum diuji di perangkat. |
 | 3 | Audio 48 kHz passthrough ke PCM5102A | PCM24 stereo terbaca benar, BCK/LRCK/data terukur, tidak ada channel swap/bit shift, underrun/overrun nol pada tes durasi yang dicatat. |
 | 4 | DSP | Vektor PC dan perangkat cocok dalam toleransi yang ditentukan; smoothing/crossfade tidak menghasilkan click; worst-case waktu blok dan FIFO tercatat. |
 | 5 | CDC JSON + app Windows | State dan kontrol app konsisten setelah connect, perubahan OLED/preset, serta reconnect; test PID/VID dilakukan dengan nilai yang disetujui. |
@@ -337,12 +344,12 @@ descriptor, pin, alat ukur, dan hasil tes host/perangkat untuk setiap tahap.
    riset ini. Gambar pinout produsen yang dikirim pengguna berhasil dibuka dan
    memverifikasi label GPIO/header yang dicantumkan di tabel, tetapi bukan
    spesifikasi lengkap board atau tes fisik [R18].
-2. Wiring, tombol terpasang, header baterai, tombol BOOT/RESET, konektor SWD,
-   jalur daya, IC regulator, apakah modul OLED memakai strap yang diasumsikan,
-   serta wiring PCM5102A: jumper SCK, FMT, XSMT, FLT, dan DEMP pada modul yang
-   dipakai belum diperiksa. Posisi/level XSMT harus dikonfirmasi agar DAC tidak
-   mute. Semua hal tersebut **tidak terverifikasi**; periksa skematik dan board
-   fisik sebelum wiring.
+2. Pengguna melaporkan mapping rencana Pico berdasarkan modul yang sama dengan
+   proyek ESP: PCM5102A BCK=GP2, LRCK=GP3, DIN=GP4, SCK=GND, FMT=GND,
+   XSMT=3.3 V; OLED SDA=GP6, SCL=GP7, alamat 0x3C; tombol GP10-13 active-low.
+   Mapping dan jumper fisik pada Pico **belum diuji**. FLT/DEMP tidak diubah
+   dari modul pengguna. Verifikasi wiring, level, dan strap secara fisik sebelum
+   menghubungkan daya.
 3. Dukungan gabungan UAC2 full-speed + PCM24 + feedback pada versi TinyUSB/DCD
    RP2350 yang dipilih, jumlah/penempatan endpoint aktual, dan penggunaan DPRAM
    setelah alignment/double buffering: **belum diuji**.

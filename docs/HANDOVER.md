@@ -2,14 +2,14 @@
 
 ## Ringkasan
 
-Pico DAC adalah proyek port USB DAC + DSP ke Waveshare RP2350-Plus. Sasaran:
-PCM5102A lewat PIO I2S serta USB UAC2 + CDC-ACM. Firmware bring-up tahap 1
-sudah terbuild dan dilaporkan lulus pengguna dari log UART; GP15 belum dites.
-Dukungan USB UAC2 + CDC tahap 2 sudah terbuild. Pengguna melaporkan perangkat
-audio Playback, port COM, echo CDC, serta format 44.1/48 kHz terlihat pada
-2026-12-08; hasil ini belum diverifikasi independen. Audio belum dialirkan ke
-D/A. Pinout dan wiring board tetap **tidak terverifikasi**. Klaim spesifikasi
-produsen, risiko, dan batas buktinya dirangkum di [KNOWLEDGE.md](KNOWLEDGE.md).
+Pico DAC adalah proyek port USB DAC + DSP ke Waveshare RP2350-Plus. Firmware
+bring-up tahap 1 dan USB UAC2 + CDC tahap 2 sudah terbuild. Pengguna
+melaporkan hasil perangkat tahap 1 dari UART dan enumerasi/CDC tahap 2 pada
+2026-12-08; keduanya belum diverifikasi independen. Branch
+`fw/stage3a-i2s-tone` menambahkan nada uji I2S 48 kHz dan lulus build, tetapi
+belum diuji di perangkat. Audio USB belum dialirkan ke D/A. Wiring Pico tetap
+**tidak terverifikasi secara fisik**. Klaim spesifikasi produsen, risiko, dan
+batas buktinya dirangkum di [KNOWLEDGE.md](KNOWLEDGE.md).
 
 ## Peta repositori
 
@@ -23,8 +23,10 @@ produsen, risiko, dan batas buktinya dirangkum di [KNOWLEDGE.md](KNOWLEDGE.md).
   diubah, filter PID masih perlu disesuaikan sebelum penggunaan target.
 - [`reference/esp32/`](../reference/esp32/) — sumber firmware lama untuk
   referensi saja, tidak dibuild.
-- [`RP2350_PORT_PLAN.md`](RP2350_PORT_PLAN.md) — stub riset port dan daftar
-  pertanyaan yang belum dijawab.
+- [`RP2350_PORT_PLAN.md`](RP2350_PORT_PLAN.md) — rencana port, keputusan clock,
+  dan daftar pertanyaan/tes yang belum dijawab.
+- [`firmware/`](../firmware/) — firmware tahap 1/2 dan implementasi nada uji
+  eksperimen tahap 3a.
 
 Tautan relatif di dalam docs/legacy-esp32/ berasal dari struktur repo lama dan tidak dipelihara.
 
@@ -34,8 +36,10 @@ Board target adalah Waveshare RP2350-Plus, dilaporkan memiliki RP2350A dan
 flash 16 MB. Detail spesifikasi yang dikutip dari produsen serta status
 verifikasinya tercatat di [KNOWLEDGE.md](KNOWLEDGE.md). Halaman produsen
 dilaporkan dibaca 2026-12-06; pengambilan ulang pada 2026-12-07 tidak berhasil.
-Tidak ada bukti fisik untuk pinout, wiring, level sinyal, atau koneksi PCM5102A.
-Jangan menyatakan board atau jalur audio berfungsi.
+Pengguna menyatakan modul PCM5102A dan OLED sama dengan proyek ESP dan memberi
+mapping rencana Pico. Wiring fisik Pico, level sinyal, dan koneksi PCM5102A
+tetap **tidak terverifikasi**. Jangan menyatakan board atau jalur audio
+berfungsi.
 
 ## Titik pulang repo lama
 
@@ -56,7 +60,8 @@ Tautan commit: [main](https://github.com/Dananjaya08/HIFI-Dac/tree/31f96764e9cf7
 
 ## Keputusan dan aturan kerja
 
-- Proyek saat ini dokumentasi/struktur; tidak ada firmware target.
+- Firmware hanya dianggap terbuild sesuai catatan masing-masing branch; tes
+  hardware tetap berstatus belum terverifikasi sampai ada bukti perangkat.
 - `main` adalah cabang stabil; eksperimen berada pada cabang tersendiri.
 - Baca `docs/HANDOVER.md`, lalu `docs/KNOWLEDGE.md`, sebelum sumber lain.
   Ringkas bukti dan ketidakpastian, lalu tunggu konfirmasi sebelum mulai kerja.
@@ -76,6 +81,8 @@ Tautan commit: [main](https://github.com/Dananjaya08/HIFI-Dac/tree/31f96764e9cf7
 Item berikut **belum dikerjakan**:
 
 - Verifikasi board, pinout, wiring, level tegangan, dan sambungan PCM5102A.
+- Tes nada I2S tahap 3a: frekuensi dan timing BCK/LRCK/DIN, urutan kanal,
+  keluaran analog, TXSTALL, reset, dan regresi USB.
 - Riset derau catu daya dan jalur audio.
 - Konfirmasi independen enumerasi USB UAC2 + CDC dan perilaku GET/SET rate.
 - Streaming 48 kHz melalui PIO I2S, termasuk penerimaan USB, underrun, dan
@@ -87,6 +94,7 @@ Item berikut **belum dikerjakan**:
 
 ## Langkah berikutnya
 
-Setelah pengguna menggabungkan tahap 2 ke `main`, lakukan Langkah 0 untuk
-tahap 3a (nada uji I2S ke PCM5102A) dan tunggu konfirmasi sebelum menulis kode.
-Rencana port ada di [RP2350_PORT_PLAN.md](RP2350_PORT_PLAN.md).
+Langkah berikutnya setelah branch tahap 3a tersedia adalah tes perangkat nada
+I2S dan pencatatan hasil oleh pengguna; jangan mengklaim hasil sebelum ada
+laporan. Rencana port dan keputusan teknis ada di
+[RP2350_PORT_PLAN.md](RP2350_PORT_PLAN.md).

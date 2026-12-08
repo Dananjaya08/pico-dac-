@@ -1,9 +1,10 @@
-# Bring-up Tahap 2: enumerasi USB
+# Firmware Pico DAC: bring-up USB dan nada I2S
 
-Tahap ini menambahkan dukungan enumerasi UAC2 playback-only dan CDC-ACM, selain
-mempertahankan telemetry UART dan indikator tahap 1. Belum ada keluaran audio,
-I2S, DSP, atau OLED; paket audio USB yang diterima hanya dibuang. Hasil uji
-perangkat tahap 2 dilaporkan pengguna pada 2026-12-08 dan belum diverifikasi
+Firmware tahap 1 dan enumerasi UAC2 playback-only + CDC-ACM tahap 2 sudah
+digabung ke `main`. Cabang `fw/stage3a-i2s-tone` menambahkan nada uji mandiri
+48 kHz melalui PIO I2S ke PCM5102A. Ini belum merupakan jalur audio USB ke DAC:
+paket audio USB tetap dibuang. DSP, OLED, dan tombol belum diimplementasikan.
+Hasil tes tahap 1 dan 2 di bawah adalah laporan pengguna dan belum diverifikasi
 secara independen.
 
 ## Target dan toolchain
@@ -15,6 +16,8 @@ secara independen.
 - Compiler SDK: `pico_arm_cortex_m33_gcc`
 - Bundel ekstensi Pico SDK 2.3.1: ARM GNU Toolchain `15.2.Rel1`, CMake
   `4.3.4`, Ninja `1.13.2`, dan picotool `2.3.1`
+- Nada I2S tahap 3a: hanya 48 kHz; `clk_sys` 150 MHz dengan divider PIO
+  pecahan `24 + 106/256`.
 
 Pastikan CMake dan Ninja bisa dipanggil dari `PATH`; arahkan
 `PICO_TOOLCHAIN_PATH` ke direktori toolchain yang memuat subfolder `bin`.
@@ -47,8 +50,18 @@ cmake -S firmware -B firmware\build -G Ninja `
 cmake --build firmware\build
 ```
 
-UF2 dibuat di `firmware/build/pico_dac_stage2.uf2`. Folder build dan berkas
+Jika CMake mencoba membangun `pioasm` dan tidak menemukan compiler C++ host,
+sediakan compiler tersebut atau set `pioasm_DIR` ke direktori paket PIOASM
+bawaan tool bundle yang berisi `pioasmConfig.cmake`. Folder build dan berkas
 UF2 diabaikan Git.
+
+Nama UF2 yang dihasilkan:
+
+- Build tahap 2 pada commit tahap 2: `firmware/build/pico_dac_stage2.uf2`
+- Build saat ini pada branch tahap 3a: `firmware/build/pico_dac_stage3a.uf2`
+
+Gunakan artefak dari branch/commit tahap yang hendak diuji dan pastikan nama
+UF2 cocok sebelum flashing.
 
 ## Hasil build tahap 1
 
@@ -97,6 +110,66 @@ Tanggal 2026-12-08. Ini **laporan pengguna**, bukan pengukuran independen:
 
 ID USB masih sementara: `0xCAFE:0xDACC`.
 
+## Tahap 3a: nada uji I2S
+
+Implementasi pada `fw/stage3a-i2s-tone` mengeluarkan nada uji dari buffer lokal;
+stream UAC2 belum terhubung ke DAC.
+
+- Rate tetap 48 kHz, stereo dengan slot 32-bit dan 24 bit valid di sisi paling
+  signifikan. PIO memakai GP2=BCK, GP3=LRCK, GP4=DIN, dengan BCK/LRCK pada
+  side-set dua bit.
+- `clk_sys` yang dikonfigurasi adalah 150 MHz. SM PIO berjalan rata-rata
+  6,144 MHz (`2 x BCK`) dengan divider `24 + 106/256`; hasil hitung nominalnya
+  BCK 3,072 MHz dan LRCK 48 kHz. Divider pecahan membuat interval siklus
+  deterministik 24/25 siklus sistem; jitter dan tepi clock pada board **belum
+  diukur**.
+- Dua buffer DMA ping-pong masing-masing memuat 48 frame (384 byte). Nada
+  dimulai setelah sekitar 200 ms senyap: kiri 1 kHz, kanan 2 kHz, puncak
+  PCM24 265271 (sekitar -30 dBFS), dikemas left-aligned dalam kata 32-bit.
+- UART melaporkan rate/clock, jumlah blok DMA per detik, durasi IRQ maksimum,
+  TXSTALL, level FIFO, dan status nada. TXSTALL mengindikasikan PIO pernah
+  kehabisan data; bila terjadi, clock dapat berhenti.
+- Kabel yang direncanakan/dilaporkan pengguna: PCM5102A BCK=GP2, LRCK=GP3,
+  DIN=GP4; SCK ke GND, FMT ke GND, XSMT ke 3,3 V. FLT/DEMP tidak diubah dari
+  modul yang sebelumnya bekerja. Pemetaan ini **belum diuji secara fisik pada
+  Pico**. Hubungkan GND bersama dan jangan sambungkan keluaran DAC langsung ke
+  headphone; gunakan masukan line-level dengan volume rendah.
+- Nada 44,1 kHz, audio USB ke DAC, feedback USB, DSP, OLED, dan tombol belum
+  termasuk tahap ini. Descriptor USB, VID/PID, dan format CDC tidak diubah.
+
+### Hasil build tahap 3a
+
+- Tanggal: 2026-12-09
+- Pico SDK: 2.3.1; compiler: Arm GNU Toolchain 15.2.Rel1
+  (`arm-none-eabi-gcc` 15.2.1)
+- `.text`: 37.688 byte; `.bss`: 4.508 byte
+- UF2 `pico_dac_stage3a.uf2`: 68.096 byte; dikenali picotool sebagai
+  RP2350 ARM Secure
+- Build integrasi lulus tanpa warning/error. Pemeriksaan
+  `firmware/tests/verify_i2s_tone.py` lulus.
+- **build lulus; belum diuji di perangkat**
+
+### Checklist tes perangkat tahap 3a
+
+Semua hasil berikut **belum terverifikasi**; catat alat, konfigurasi, dan
+hasil aktual sebelum mengubah status:
+
+1. Dengan logic analyzer, periksa BCK 3,072 MHz, LRCK 48 kHz, 64 BCK per frame,
+   perubahan LRCK satu BCK sebelum MSB, serta data berubah pada tepi turun dan
+   stabil sebelum tepi naik. Uji logika/frekuensi tidak cukup untuk mengukur
+   jitter beberapa nanodetik.
+2. Dengan osiloskop yang memadai, ukur variasi tepi BCK; bandingkan eksperimen
+   clock 150 MHz ini dengan calon 147,456 MHz/divider bulat hanya jika
+   eksperimen terpisah disetujui.
+3. Dengarkan kanal kiri 1 kHz dan kanan 2 kHz lewat masukan line-level. Jika
+   kanal tertukar, catat hasil sebelum perubahan kode; jangan langsung
+   sambungkan headphone.
+4. Selama 10 menit, periksa kira-kira 1000 blok DMA/detik dan pastikan
+   penghitung TXSTALL tetap nol. Catat reset berulang dan apakah nada mulai
+   bersih.
+5. Pastikan enumerasi USB tahap 2 dan echo CDC tetap bekerja ketika nada
+   berjalan.
+
 ## Hasil tes perangkat tahap 1
 
 Tanggal 2026-12-08. Commit yang diflash: **tidak dicatat**. Catatan berikut
@@ -115,14 +188,15 @@ berasal dari **laporan pengguna dari log UART**, bukan pengukuran independen:
 
 1. Cabut kabel USB, tahan tombol `BOOT`, lalu sambungkan board ke USB-C.
    Lepaskan tombol setelah drive bootloader muncul.
-2. Salin `pico_dac_stage2.uf2` ke drive tersebut.
+2. Salin UF2 untuk tahap yang hendak diuji ke drive tersebut. Untuk nada I2S
+   tahap 3a, gunakan `pico_dac_stage3a.uf2`.
 3. Untuk log, gunakan adaptor USB-UART TTL 3,3 V: `GP0/TX` ke `RX` adaptor,
    `GP1/RX` ke `TX` adaptor, dan `GND` ke `GND`. Buka port COM pada
    `115200` baud, `8N1`.
 
-Board ini tidak menyediakan jembatan USB-UART bawaan. Firmware mengirim
-nomor iterasi, `clk_sys`, `clk_usb`, `clk_peri`, serta waktu sejak boot
-setiap detik.
+Board ini tidak menyediakan jembatan USB-UART bawaan. Firmware tahap 1
+mengirim nomor iterasi, clock, serta waktu sejak boot; tahap 3a mencetak status
+USB dan DMA dari loop utama.
 
 ## GPIO indikator
 
