@@ -7,6 +7,7 @@
 #include "pico/stdlib.h"
 #include "tusb.h"
 #include "usb_device.h"
+#include "i2s_tone.h"
 #include "i2s_tone_config.h"
 
 #define INDICATOR_GPIO 15u
@@ -30,15 +31,28 @@ int main(void)
         }
     }
 
-    printf("Pico DAC USB device initialized\r\n");
+    const bool i2s_started = i2s_tone_init();
+    if (i2s_started) {
+        printf("Pico DAC USB and I2S tone initialized\r\n");
+    } else {
+        printf(
+            "I2S initialization failed: clk_sys=%" PRIu32
+            " Hz expected=%u Hz\r\n",
+            clock_get_hz(clk_sys),
+            I2S_TONE_SYS_CLOCK_HZ);
+    }
 
     uint32_t iteration = 0;
+    uint32_t previous_dma_blocks = 0;
     bool indicator_state = false;
     uint64_t next_report_us = time_us_64() + 1000000;
 
     while (true) {
         tud_task();
         usb_audio_discard_task();
+        if (i2s_started) {
+            i2s_tone_poll();
+        }
 
         const uint64_t now_us = time_us_64();
         if (now_us >= next_report_us) {
@@ -54,6 +68,23 @@ int main(void)
                    clock_get_hz(clk_usb),
                    clock_get_hz(clk_peri),
                    (unsigned long long)(now_us / 1000));
+
+            if (i2s_started) {
+                const i2s_tone_stats_t stats = i2s_tone_take_stats();
+                const uint32_t blocks_per_second =
+                    stats.dma_blocks - previous_dma_blocks;
+                previous_dma_blocks = stats.dma_blocks;
+                printf(
+                    "i2s_rate=%u Hz dma_blocks=%" PRIu32
+                    "/s max_irq_us=%" PRIu32 " txstall=%" PRIu32
+                    " fifo_words=%u tone_active=%u\r\n",
+                    I2S_TONE_SAMPLE_RATE_HZ,
+                    blocks_per_second,
+                    stats.max_irq_duration_us,
+                    stats.txstall_events,
+                    stats.tx_fifo_level,
+                    stats.tone_active ? 1u : 0u);
+            }
 
             indicator_state = !indicator_state;
             gpio_put(INDICATOR_GPIO, indicator_state);
