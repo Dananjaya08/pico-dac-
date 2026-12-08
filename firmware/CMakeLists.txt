@@ -7,7 +7,7 @@ set(PICO_TINYUSB_PATH "${CMAKE_CURRENT_LIST_DIR}/third_party/tinyusb" CACHE PATH
 
 include(pico_sdk_import.cmake)
 
-project(pico_dac_stage1 C CXX ASM)
+project(pico_dac_stage2 C CXX ASM)
 
 if (NOT PICO_SDK_VERSION_STRING STREQUAL "2.3.1")
     message(FATAL_ERROR "Pico SDK 2.3.1 is required; found ${PICO_SDK_VERSION_STRING}")
@@ -30,21 +30,23 @@ add_compile_definitions(
 
 pico_sdk_init()
 
-add_executable(pico_dac_stage1
+add_executable(pico_dac_stage2
     src/main.c
+    src/usb_descriptors.c
+    src/usb_device.c
 )
 
-target_link_libraries(pico_dac_stage1
+target_link_libraries(pico_dac_stage2
     pico_stdlib
     hardware_clocks
     tinyusb_device
 )
 
-target_include_directories(pico_dac_stage1 PRIVATE ${CMAKE_CURRENT_LIST_DIR})
+target_include_directories(pico_dac_stage2 PRIVATE ${CMAKE_CURRENT_LIST_DIR})
 
-pico_enable_stdio_uart(pico_dac_stage1 1)
-pico_enable_stdio_usb(pico_dac_stage1 0)
-pico_add_extra_outputs(pico_dac_stage1)
+pico_enable_stdio_uart(pico_dac_stage2 1)
+pico_enable_stdio_usb(pico_dac_stage2 0)
+pico_add_extra_outputs(pico_dac_stage2)
 
 message(STATUS "Pico SDK version: ${PICO_SDK_VERSION_STRING}")
 message(STATUS "Pico board: ${PICO_BOARD}")

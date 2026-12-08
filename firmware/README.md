@@ -1,13 +1,15 @@
-# Bring-up Tahap 1
+# Bring-up Tahap 2: enumerasi USB
 
-Tahap ini hanya menguji clock sistem, UART, waktu sejak boot, dan satu GPIO
-indikator. USB, audio, I2S, DSP, serta OLED belum digunakan. Firmware ini
+Tahap ini menambahkan dukungan enumerasi UAC2 playback-only dan CDC-ACM, selain
+mempertahankan telemetry UART dan indikator tahap 1. Belum ada keluaran audio,
+I2S, DSP, atau OLED; paket audio USB yang diterima hanya dibuang. Firmware ini
 belum diuji pada perangkat fisik.
 
 ## Target dan toolchain
 
 - Board SDK: `waveshare_rp2350_plus_16mb`
 - Pico SDK: `2.3.1`
+- TinyUSB: `0.21.0`, submodule pada commit `dae3f9a366bfcddbf9dcf1b48d7500286a849539`
 - Platform: `rp2350-arm-s` (ARM Cortex-M33)
 - Compiler SDK: `pico_arm_cortex_m33_gcc`
 - Bundel ekstensi Pico SDK 2.3.1: ARM GNU Toolchain `15.2.Rel1`, CMake
@@ -16,6 +18,12 @@ belum diuji pada perangkat fisik.
 Pastikan CMake dan Ninja bisa dipanggil dari `PATH`; arahkan
 `PICO_TOOLCHAIN_PATH` ke direktori toolchain yang memuat subfolder `bin`.
 Sesuaikan semua lokasi instalasi dengan lingkungan setempat.
+
+Inisialisasi submodule TinyUSB dari root repositori sebelum konfigurasi:
+
+```powershell
+git submodule update --init --recursive
+```
 
 CMake menampilkan versi SDK, board, platform, file toolchain, dan prosesor
 target saat konfigurasi. Jika menggunakan ekstensi Raspberry Pi Pico di VS
@@ -38,16 +46,42 @@ cmake -S firmware -B firmware\build -G Ninja `
 cmake --build firmware\build
 ```
 
-UF2 dibuat di `firmware/build/pico_dac_stage1.uf2`. Folder build dan berkas
+UF2 dibuat di `firmware/build/pico_dac_stage2.uf2`. Folder build dan berkas
 UF2 diabaikan Git.
 
-## Hasil build
+## Hasil build tahap 1
 
 - Tanggal: 2026-12-08
 - Compiler: Arm GNU Toolchain 15.2.Rel1 (`arm-none-eabi-gcc` 15.2.1)
 - Ukuran: `.text` 19.800 byte, `.bss` 796 byte, UF2 32.256 byte
 - Tidak ada warning atau error kompilasi.
-- **build lulus; belum diuji di perangkat**
+- **build lulus; hasil tes perangkat tahap 1 tercatat di bawah**
+
+## Tahap 2: USB
+
+- UAC2 playback-only adaptive, stereo PCM24 packed, 44.1/48 kHz, tanpa
+  endpoint feedback.
+- Implementasi CDC-ACM mencakup echo sederhana; belum diuji di perangkat.
+- Rate selain 44.1/48 kHz ditolak. Mount, unmount, suspend, resume, alternate
+  setting, serta permintaan GET/SET rate dicatat lewat UART.
+- Audio OUT hanya dibaca lalu dibuang; tidak ada jalur audio ke DAC.
+- VID `0xCAFE` dan PID `0xDACC` adalah ID pengembangan sementara, bukan untuk
+  distribusi, dan dapat bertabrakan dengan perangkat lain. Filter app Windows
+  `VID_303A&PID_8104` tetap belum diubah; penyesuaiannya pekerjaan terpisah.
+
+Pemeriksaan host yang direncanakan: lihat perangkat audio dan port COM di
+Device Manager, jalankan `pnputil /enum-devices /connected`, dan buka
+`mmsys.cpl`. Enumerasi host, echo CDC, permintaan rate, serta penolakan rate
+belum diuji di perangkat.
+
+## Hasil build tahap 2
+
+- Tanggal: 2026-12-08
+- Compiler: Arm GNU Toolchain 15.2.Rel1 (`arm-none-eabi-gcc` 15.2.1)
+- Ukuran: `.text` 35.200 byte, `.bss` 3.304 byte, UF2 62.976 byte
+- Tidak ada warning atau error kompilasi.
+- `picotool info` mengenali UF2 sebagai RP2350 ARM Secure.
+- **build lulus; enumerasi belum diuji di perangkat**
 
 ## Hasil tes perangkat
 
@@ -67,7 +101,7 @@ berasal dari **laporan pengguna dari log UART**, bukan pengukuran independen:
 
 1. Cabut kabel USB, tahan tombol `BOOT`, lalu sambungkan board ke USB-C.
    Lepaskan tombol setelah drive bootloader muncul.
-2. Salin `pico_dac_stage1.uf2` ke drive tersebut.
+2. Salin `pico_dac_stage2.uf2` ke drive tersebut.
 3. Untuk log, gunakan adaptor USB-UART TTL 3,3 V: `GP0/TX` ke `RX` adaptor,
    `GP1/RX` ke `TX` adaptor, dan `GND` ke `GND`. Buka port COM pada
    `115200` baud, `8N1`.
