@@ -1,6 +1,7 @@
 #include <stdint.h>
 
 #include "i2s_tone_config.h"
+#include "i2s_tone_samples.h"
 
 static const int32_t left_1khz_pcm24[48] = {
     0, 34625, 68657, 101515, 132636, 161487, 187575, 210454,

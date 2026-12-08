@@ -31,6 +31,7 @@ add_compile_definitions(
 pico_sdk_init()
 
 add_executable(pico_dac_stage3a
+    src/i2s_tone.c
     src/main.c
     src/i2s_tone_samples.c
     src/usb_descriptors.c
@@ -38,6 +39,9 @@ add_executable(pico_dac_stage3a
 )
 
 target_link_libraries(pico_dac_stage3a
+    hardware_dma
+    hardware_irq
+    hardware_pio
     pico_stdlib
     hardware_clocks
     tinyusb_device
