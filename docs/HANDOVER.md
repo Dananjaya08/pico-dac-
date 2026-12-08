@@ -2,11 +2,13 @@
 
 ## Ringkasan
 
-Pico DAC adalah proyek dokumentasi dan rencana port USB DAC + DSP ke Waveshare
-RP2350-Plus. Sasaran: PCM5102A lewat PIO I2S serta USB UAC2 + CDC-ACM.
-Firmware belum dibuat dan belum ada build atau tes RP2350. Pinout dan wiring
-board **tidak terverifikasi**. Klaim spesifikasi produsen, risiko, dan batas
-buktinya dirangkum di [KNOWLEDGE.md](KNOWLEDGE.md).
+Pico DAC adalah proyek port USB DAC + DSP ke Waveshare RP2350-Plus. Sasaran:
+PCM5102A lewat PIO I2S serta USB UAC2 + CDC-ACM. Firmware bring-up tahap 1
+sudah terbuild dan dinyatakan lulus di perangkat berdasarkan laporan pengguna
+dari log UART; GP15 belum dites. Tahap 2 (USB UAC2 + CDC) belum dikerjakan.
+Pinout dan wiring board selain laporan tahap 1 **tidak terverifikasi**. Klaim
+spesifikasi produsen, risiko, dan batas buktinya dirangkum di
+[KNOWLEDGE.md](KNOWLEDGE.md).
 
 ## Peta repositori
 
@@ -70,10 +72,10 @@ Tautan commit: [main](https://github.com/Dananjaya08/HIFI-Dac/tree/31f96764e9cf7
 
 ## Tes perangkat yang tertunda
 
-Semua item **belum dikerjakan**:
+Item berikut **belum dikerjakan**:
 
 - Verifikasi board, pinout, wiring, level tegangan, dan sambungan PCM5102A.
-- Riset clock/derau catu daya dan jalur UART/log.
+- Riset derau catu daya dan jalur audio.
 - Bring-up USB UAC2 + CDC dan enumerasi host.
 - Streaming 48 kHz melalui PIO I2S, termasuk penerimaan USB, underrun, dan
   kualitas audio.
@@ -84,5 +86,5 @@ Semua item **belum dikerjakan**:
 
 ## Langkah berikutnya
 
-Mulai riset port RP2350 di [RP2350_PORT_PLAN.md](RP2350_PORT_PLAN.md).
-Dokumen itu hanya stub riset; belum berisi keputusan implementasi.
+Lanjutkan ke tahap 2, bring-up USB UAC2 + CDC, mengikuti
+[RP2350_PORT_PLAN.md](RP2350_PORT_PLAN.md).

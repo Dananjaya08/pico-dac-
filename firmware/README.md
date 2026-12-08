@@ -49,6 +49,20 @@ UF2 diabaikan Git.
 - Tidak ada warning atau error kompilasi.
 - **build lulus; belum diuji di perangkat**
 
+## Hasil tes perangkat
+
+Tanggal 2026-12-08. Commit yang diflash: **tidak dicatat**. Catatan berikut
+berasal dari **laporan pengguna dari log UART**, bukan pengukuran independen:
+
+- `clk_sys=150000000 Hz`, `clk_usb=48000000 Hz`, `clk_peri=150000000 Hz`.
+- `uptime_ms` naik sekitar 1008 ms per iterasi (sleep 1000 ms ditambah waktu
+  pencetakan UART). Nomor iterasi mulai dari 1 dan `uptime_ms=0` setelah reset.
+- Reset berulang konsisten; nomor iterasi yang dilaporkan setelah reset:
+  38, 7, 4, 2, 1, dan 6.
+- Satu byte NUL (`U+0000`) muncul di awal setiap boot. Penyebab belum
+  didiagnosis; derau pada jalur TX/adaptor saat reset hanya hipotesis.
+- GP15: belum dites.
+
 ## Flash dan log UART
 
 1. Cabut kabel USB, tahan tombol `BOOT`, lalu sambungkan board ke USB-C.

@@ -3,8 +3,12 @@
 ## Snapshot
 
 - **Phase 0 — Bootstrap dokumentasi dan tata kerja: selesai.**
-- Firmware RP2350: **belum dibuat**.
-- Build Pico SDK: **belum dilakukan**.
+- Firmware bring-up tahap 1 tersedia; fitur produk RP2350 berikutnya belum
+  dibuat.
+- Firmware bring-up tahap 1: **lulus di perangkat (laporan pengguna dari log
+  UART), GP15 belum dites**.
+- Build Pico SDK tahap 1: **lulus**; lihat hasil build di
+  [firmware/README.md](../firmware/README.md).
 - Verifikasi perangkat RP2350, pinout, dan wiring: **belum dilakukan**.
 - Dokumen ini memisahkan status desain, build, dan tes perangkat; tidak ada
   fitur target yang dinyatakan berfungsi.
@@ -39,6 +43,12 @@
 5. Mode bypass — **belum dikerjakan**.
 6. Tes DSP di PC — **belum dikerjakan**.
 7. Filter digital — **belum dikerjakan; ditunda**.
+
+## Status bring-up
+
+1. Bring-up tahap 1 (clock dan UART): **lulus di perangkat (laporan pengguna
+   dari log UART), GP15 belum dites**.
+2. Bring-up tahap 2 (USB UAC2 + CDC): **belum dikerjakan**.
 
 ## Tes perangkat yang tertunda
 
