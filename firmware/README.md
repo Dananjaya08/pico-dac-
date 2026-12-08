@@ -41,6 +41,14 @@ cmake --build firmware\build
 UF2 dibuat di `firmware/build/pico_dac_stage1.uf2`. Folder build dan berkas
 UF2 diabaikan Git.
 
+## Hasil build
+
+- Tanggal: 2026-12-08
+- Compiler: Arm GNU Toolchain 15.2.Rel1 (`arm-none-eabi-gcc` 15.2.1)
+- Ukuran: `.text` 19.800 byte, `.bss` 796 byte, UF2 32.256 byte
+- Tidak ada warning atau error kompilasi.
+- **build lulus; belum diuji di perangkat**
+
 ## Flash dan log UART
 
 1. Cabut kabel USB, tahan tombol `BOOT`, lalu sambungkan board ke USB-C.

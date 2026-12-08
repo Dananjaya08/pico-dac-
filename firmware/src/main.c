@@ -25,12 +25,12 @@ int main(void)
                " clk_sys=%" PRIu32 " Hz"
                " clk_usb=%" PRIu32 " Hz"
                " clk_peri=%" PRIu32 " Hz"
-               " uptime_ms=%" PRIu64 "\r\n",
+               " uptime_ms=%llu\r\n",
                iteration,
                clock_get_hz(clk_sys),
                clock_get_hz(clk_usb),
                clock_get_hz(clk_peri),
-               time_us_64() / 1000);
+               (unsigned long long)(time_us_64() / 1000));
 
         indicator_state = !indicator_state;
         gpio_put(INDICATOR_GPIO, indicator_state);
