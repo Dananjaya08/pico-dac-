@@ -25,7 +25,9 @@ void i2s_tone_fill_dma_buffer(uint32_t *buffer)
     for (uint32_t frame = 0; frame < I2S_TONE_FRAMES_PER_DMA_BUFFER; ++frame) {
         const int32_t left = left_1khz_pcm24[frame];
         const int32_t right = right_2khz_pcm24[frame % 24u];
-        buffer[frame * I2S_TONE_WORDS_PER_FRAME] = (uint32_t)left << 8;
-        buffer[frame * I2S_TONE_WORDS_PER_FRAME + 1u] = (uint32_t)right << 8;
+        /* Program PIO ini mengeluarkan kata FIFO pertama dengan LRCLK=1
+         * (kanan). Jadi kata pertama adalah KANAN dan kata kedua KIRI. */
+        buffer[frame * I2S_TONE_WORDS_PER_FRAME] = (uint32_t)right << 8;
+        buffer[frame * I2S_TONE_WORDS_PER_FRAME + 1u] = (uint32_t)left << 8;
     }
 }
