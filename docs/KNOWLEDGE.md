@@ -17,11 +17,43 @@ menyamakan status build dengan hasil hardware.
 
 | Bukti | Catatan |
 |---|---|
-| Branch/kode | `fw/stage3a-i2s-tone`; commit integrasi `5201365ce7aaa357be76cd01ca9a8092b09a9a89`. |
-| Build | Pico SDK 2.3.1, TinyUSB 0.21.0, Arm GNU Toolchain 15.2.Rel1 (`arm-none-eabi-gcc` 15.2.1), target `waveshare_rp2350_plus_16mb`, platform `rp2350-arm-s` / Cortex-M33. Build lulus tanpa warning/error menurut catatan integrasi; hasil ukuran dan UF2 ada di [firmware/README.md](../firmware/README.md). |
-| Artefak | ELF/UF2 tercatat 2026-12-09 04:06 +08. `.text` 37.688 B, `.data` 0 B, `.bss` 4.508 B; `pico_dac_stage3a.uf2` 68.096 B. Picotool mengenali image sebagai RP2350 ARM Secure. Artefak build diabaikan Git dan bukan bukti board sudah diflash. |
-| Tes PC | Dua tes `verify_i2s_tone.py` lulus: periodisitas/puncak/rentang tabel sampel, serta hitungan expected word untuk packing PCM24 positif/negatif. Tes kedua memeriksa rumus Python, bukan mengeksekusi fungsi C pengisi buffer. Tes ini tidak menjalankan PIO/DMA, tidak mengukur clock, dan tidak menguji audio fisik. |
-| Perangkat | Belum ada laporan pengguna tentang pengujian tahap 3a. Keluaran nada, timing/jitter, urutan kanal, wiring Pico, underrun/TXSTALL, dan regresi USB sambil nada berjalan **belum terverifikasi**. |
+| Branch/kode | `fw/stage3a-i2s-tone`; commit perbaikan urutan kata `42eabe9ba4613594a850f936cc2743d4e0d89208` setelah integrasi `5201365ce7aaa357be76cd01ca9a8092b09a9a89`. |
+| Build | Pico SDK 2.3.1, TinyUSB 0.21.0, Arm GNU Toolchain 15.2.Rel1 (Build arm-15.86, `arm-none-eabi-gcc` 15.2.1 20251203), target `waveshare_rp2350_plus_16mb`, platform `rp2350-arm-s` / Cortex-M33. Build bersih pada `42eabe9` lulus tanpa warning/error; rincian di [firmware/README.md](../firmware/README.md). |
+| Artefak | Pada commit `42eabe9`: `.text` 37.688 B, `.data` 0 B, `.bss` 4.508 B; `pico_dac_stage3a.uf2` 68.096 B. `picotool info` mengenali image sebagai RP2350 ARM Secure. Artefak build diabaikan Git dan bukan bukti image baru sudah diflash. |
+| Tes PC | Pada `5201365`, dua tes `verify_i2s_tone.py` lulus untuk periodisitas/puncak/rentang tabel sampel serta rumus packing PCM24 Python (bukan eksekusi fungsi C pengisi buffer, tidak menjalankan PIO/DMA atau hardware). Skrip belum dijalankan ulang sesudah `42eabe9`. |
+| Perangkat | **LAPORAN PENGGUNA (bukan pengukuran dengan alat), 2026-12-09** pada build sebelum perbaikan `42eabe9`: log UART ~62 detik, log USB (`mount`, `set_interface`, `GET_RANGE 44100,48000`, `SET rate 48000`), serta nada terdengar di kedua kanal lewat dua IEM dan mikrofon dua HP dengan aplikasi analisis spektrum. **TEMUAN:** kiri dan kanan tertukar (kiri ~2002 Hz, kanan ~990 Hz). Perbaikan pada `42eabe9` **belum diuji ulang di perangkat**. Tes underrun 10 menit, level keluaran, timing I2S terukur (tanpa logic analyzer/osiloskop), jitter, akurasi frekuensi puluhan ppm, kualitas audio, Android, dan audio USB ke DAC **belum dilakukan**. |
+
+### Laporan pengujian tahap 3a (2026-12-09) dan catatan untuk tahap 3b
+
+Seluruh hasil berikut adalah **LAPORAN PENGGUNA (bukan pengukuran dengan alat)**
+pada build sebelum commit `42eabe9`:
+
+- **Log UART (~62 detik):** `i2s_rate=48000 Hz`, `dma_blocks=1000/s`,
+  `max_irq_us=1` (`10` pada detik pertama setelah boot), `txstall=0`,
+  `fifo_words=8` konstan, `tone_active=1`.
+- **Log USB terlihat:** `mount`, `set_interface`, `GET_RANGE 44100,48000`, dan
+  `SET rate 48000` diterima.
+- **Pemeriksaan audio dan temuan kanal tertukar:** kedua kanal bernada,
+  diperiksa dengan dua IEM dan mikrofon dua HP dengan aplikasi analisis
+  spektrum yang sama. Kanal kiri terbaca ~2002 Hz dan kanan ~990 Hz (tertukar).
+  Penyebab dari pembacaan kode (`firmware/src/i2s_tone.pio`): kata FIFO pertama
+  keluar di kanan (`LRCLK=1`). Perbaikan pada commit `42eabe9` menukar urutan
+  kata di buffer (`firmware/src/i2s_tone_samples.c`); **belum diuji di
+  perangkat**.
+- **Kalibrasi aplikasi analisis spektrum (laporan pengguna, 2026-12-09):**
+  nada referensi 1 kHz dan 2 kHz dari tone generator terbaca 990 Hz dan
+  2002 Hz pada aplikasi yang sama, sama dengan pembacaan nada dari DAC. Jadi
+  pergeseran itu berasal dari aplikasi, bukan dari clock DAC. Pada resolusi
+  aplikasi (sekitar 1%), nada DAC sama dengan nada referensi. Akurasi
+  frekuensi yang lebih halus (puluhan ppm) **TIDAK terukur** dan berstatus
+  **belum diuji**.
+- **Belum dilakukan:** tes underrun 10 menit, level keluaran, timing I2S
+  terukur (tidak ada logic analyzer atau osiloskop), jitter, kualitas audio,
+  Android, dan audio dari USB ke DAC.
+- **Catatan penting untuk tahap 3b:** pada program PIO ini
+  (`firmware/src/i2s_tone.pio`), kata FIFO pertama keluar di kanal kanan
+  (`LRCLK=1`), jadi jalur USB (urutan L, R) harus menukar urutan saat mengisi
+  buffer; sebaiknya gunakan satu fungsi tunggal untuk itu.
 
 ### Keputusan desain nada uji
 
@@ -50,8 +82,12 @@ menyamakan status build dengan hasil hardware.
 - Nada dimulai setelah sekitar 200 ms nol: kiri 1 kHz (48 sampel/periode),
   kanan 2 kHz (24 sampel/periode). Puncak −30 dBFS dihitung sebagai
   `10^(-30/20)=0,0316228`, PCM24 `265271`, dan kata 32-bit left-aligned
-  `67909376`. Kedua tabel dimulai di nilai nol; urutan kanal aktual tetap
-  harus didengar/diukur.
+  `67909376`. Kedua tabel dimulai di nilai nol. Karena program PIO
+  mengeluarkan kata FIFO pertama saat `LRCLK=1` (kanan), pengisian awal pada
+  `5201365` menghasilkan kiri/kanan tertukar pada laporan pengguna 2026-12-09;
+  commit `42eabe9` menukar urutan penulisan kata di buffer (kanan dahulu,
+  kiri kedua) tanpa mengubah PIO, dan urutan kanal aktual setelah perbaikan
+  **belum diuji ulang di perangkat**.
 - Dua buffer ping-pong masing-masing 48 frame / 96 kata / 384 B (1 ms per
   buffer) berada di SRAM. Tabel sinus `const` dibaca saat inisialisasi dan
   disalin ke buffer SRAM sebelum DMA dimulai. Dua kanal DMA 32-bit saling

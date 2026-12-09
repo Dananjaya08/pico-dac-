@@ -5,16 +5,24 @@
 Pico DAC adalah proyek port USB DAC + DSP ke Waveshare RP2350-Plus. Firmware
 bring-up tahap 1 dan USB UAC2 + CDC tahap 2 sudah terbuild. Pengguna
 melaporkan hasil perangkat tahap 1 dari UART dan enumerasi/CDC tahap 2 pada
-2026-12-08; keduanya belum diverifikasi independen. Branch
-`fw/stage3a-i2s-tone` menambahkan nada uji I2S 48 kHz dan lulus build, tetapi
-belum diuji di perangkat. Audio USB belum dialirkan ke D/A. Wiring Pico tetap
-**tidak terverifikasi secara fisik**. Klaim spesifikasi produsen, risiko, dan
-batas buktinya dirangkum di [KNOWLEDGE.md](KNOWLEDGE.md).
+2026-12-08; keduanya belum diverifikasi independen. Branch `fw/stage3a-i2s-tone` menambahkan nada uji I2S 48 kHz: **terbuild;
+nada terdengar di kedua kanal; tertukar kiri-kanan sudah diperbaiki di kode,
+belum diuji ulang di perangkat; tes 10 menit belum dilakukan**. Pada laporan
+pengguna 2026-12-09 (bukan pengukuran dengan alat) sebelum perbaikan kode,
+log UART ~62 detik dan log USB terlihat serta kedua kanal berbunyi, namun
+kiri dan kanan tertukar (~2002 Hz kiri, ~990 Hz kanan) karena program PIO
+mengeluarkan kata FIFO pertama saat `LRCLK=1`. Commit `42eabe9` membalik
+urutan dua kata pada buffer tanpa mengubah PIO, namun **belum diuji ulang di
+perangkat**. Audio USB belum dialirkan ke D/A. Wiring dan level sinyal Pico
+tetap **tidak terverifikasi dengan alat ukur**. Klaim spesifikasi produsen,
+risiko, dan batas buktinya serta catatan tahap 3b dirangkum di
+[KNOWLEDGE.md](KNOWLEDGE.md).
 
-Build tahap 3a memakai Pico SDK 2.3.1 dan Arm GNU Toolchain 15.2.Rel1;
-`.text` 37.688 B, `.data` 0 B, `.bss` 4.508 B, UF2 68.096 B. Kode I2S
-terakhir diintegrasikan pada commit `5201365ce7aaa357be76cd01ca9a8092b09a9a89`;
-status rinci build dan tes ada di [firmware/README.md](../firmware/README.md).
+Build tahap 3a terbaru pada commit `42eabe9ba4613594a850f936cc2743d4e0d89208`
+memakai Pico SDK 2.3.1 dan Arm GNU Toolchain 15.2.Rel1 (`arm-none-eabi-gcc`
+15.2.1 20251203); `.text` 37.688 B, `.data` 0 B, `.bss` 4.508 B, UF2
+68.096 B, tanpa warning/error. Status rinci build dan laporan tes ada di
+[firmware/README.md](../firmware/README.md).
 
 ## Peta repositori
 
@@ -85,9 +93,13 @@ Tautan commit: [main](https://github.com/Dananjaya08/HIFI-Dac/tree/31f96764e9cf7
 
 Item berikut **belum dikerjakan**:
 
-- Verifikasi board, pinout, wiring, level tegangan, dan sambungan PCM5102A.
-- Tes nada I2S tahap 3a: frekuensi dan timing BCK/LRCK/DIN, urutan kanal,
-  keluaran analog, TXSTALL, reset, dan regresi USB.
+- Verifikasi fisik board, pinout, wiring, level tegangan, dan sambungan PCM5102A
+  dengan alat ukur.
+- Uji ulang nada I2S tahap 3a sesudah commit `42eabe9`: pastikan kiri 1 kHz
+  dan kanan 2 kHz di perangkat, tes underrun 10 menit (`txstall=0`,
+  `dma_blocks=1000/s`), level keluaran, timing I2S terukur (tidak ada logic
+  analyzer atau osiloskop), jitter, akurasi frekuensi puluhan ppm, kualitas
+  audio, serta echo CDC / penolakan rate sambil nada berjalan.
 - Riset derau catu daya dan jalur audio.
 - Konfirmasi independen enumerasi USB UAC2 + CDC dan perilaku GET/SET rate.
 - Streaming 48 kHz melalui PIO I2S, termasuk penerimaan USB, underrun, dan
@@ -99,6 +111,8 @@ Item berikut **belum dikerjakan**:
 
 ## Langkah berikutnya
 
-Langkah berikutnya adalah tes perangkat nada I2S tahap 3a dan pencatatan hasil
-oleh pengguna; jangan mengklaim hasil sebelum ada laporan. Rencana port dan
-keputusan teknis ada di [RP2350_PORT_PLAN.md](RP2350_PORT_PLAN.md).
+Langkah berikutnya adalah menguji ulang UF2 tahap 3a hasil commit `42eabe9` di
+perangkat (konfirmasi kiri 1 kHz dan kanan 2 kHz) serta menjalankan tes
+underrun 10 menit yang belum dilakukan; jangan mengklaim hasil sebelum ada
+laporan baru. Rencana port dan keputusan teknis ada di
+[RP2350_PORT_PLAN.md](RP2350_PORT_PLAN.md).

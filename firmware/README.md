@@ -143,6 +143,12 @@ stream UAC2 belum terhubung ke DAC.
   `106/256 = 53/128` berulang tiap 128 siklus state machine (satu frame).
   Perubahan tepi sekitar satu siklus sistem (6,67 ns) adalah hitungan/
   perkiraan, bukan hasil pengukuran.
+- **Perbaikan urutan kanal (2026-12-09):** program PIO mengeluarkan kata FIFO
+  pertama dengan `LRCLK=1` (kanan). Pada build integrasi `5201365`, pengisi
+  buffer menulis kata kiri lebih dulu sehingga kanal kiri dan kanan tertukar
+  pada tes perangkat (laporan pengguna 2026-12-09). Commit `42eabe9` menukar
+  urutan penulisan kata di buffer (kata pertama kanan, kata kedua kiri) tanpa
+  mengubah program PIO; **belum diuji ulang di perangkat**.
 - Dua buffer DMA ping-pong masing-masing memuat 48 frame (384 byte). Nada
   dimulai setelah sekitar 200 ms senyap: kiri 1 kHz (48 sampel/periode),
   kanan 2 kHz (24 sampel/periode). Setiap buffer adalah 1 ms audio; dua buffer
@@ -150,7 +156,8 @@ stream UAC2 belum terhubung ke DAC.
   Tabel sinus `const` dibaca saat inisialisasi sebelum DMA dimulai, lalu
   dikemas ke buffer SRAM. Amplitudo `10^(-30/20) = 0,0316228`; puncak
   PCM24 265271 dikemas left-aligned menjadi `67909376` pada kata 32-bit.
-  Kedua tabel dimulai pada sampel nol; urutan kanal fisik tetap harus diuji.
+  Kedua tabel dimulai pada sampel nol; urutan kanal fisik tetap harus diuji
+  ulang setelah perbaikan `42eabe9`.
 - FIFO PIO digabung untuk TX; DMA menulis kata 32-bit berdasarkan DREQ PIO.
   IRQ DMA menghitung blok, mengukur durasi teramati, dan menyiapkan ulang
   alamat/jumlah transfer kanal yang selesai. IRQ tidak melakukan logging,
@@ -174,42 +181,75 @@ stream UAC2 belum terhubung ke DAC.
 ### Hasil build tahap 3a
 
 - Tanggal: 2026-12-09
-- Commit kode: `5201365ce7aaa357be76cd01ca9a8092b09a9a89`
-- Pico SDK: 2.3.1; compiler: Arm GNU Toolchain 15.2.Rel1
-  (`arm-none-eabi-gcc` 15.2.1)
+- Commit kode: `42eabe9ba4613594a850f936cc2743d4e0d89208` (perbaikan urutan
+  kata kiri-kanan setelah integrasi `5201365ce7aaa357be76cd01ca9a8092b09a9a89`)
+- Pico SDK: 2.3.1; compiler: Arm GNU Toolchain 15.2.Rel1 (Build arm-15.86,
+  `arm-none-eabi-gcc` 15.2.1 20251203)
 - `.text`: 37.688 byte; `.data`: 0 byte; `.bss`: 4.508 byte
-- UF2 `pico_dac_stage3a.uf2`: 68.096 byte; dikenali picotool sebagai
+- UF2 `pico_dac_stage3a.uf2`: 68.096 byte; dikenali `picotool info` sebagai
   RP2350 ARM Secure
-- Artefak ELF/UF2 tercatat 2026-12-09 04:06 +08. Build integrasi lulus tanpa
-  warning/error. Pemeriksaan `firmware/tests/verify_i2s_tone.py` memiliki dua
-  tes yang lulus; tes memeriksa tabel, periode, puncak, dan hitungan expected
-  word packing (bukan eksekusi fungsi C pengisi buffer), bukan PIO/DMA atau
-  hardware.
-- **build lulus; belum diuji di perangkat**
+- Build bersih dari awal pada commit `42eabe9` lulus tanpa warning maupun error.
+- Catatan tes PC sebelumnya (commit `5201365`): pemeriksaan
+  `firmware/tests/verify_i2s_tone.py` memiliki dua tes yang lulus untuk
+  tabel, periode, puncak, dan rumus expected word packing (bukan eksekusi
+  fungsi C pengisi buffer), bukan PIO/DMA atau hardware; skrip tersebut belum
+  dijalankan ulang sesudah `42eabe9`.
+- **terbuild; nada terdengar di kedua kanal pada build sebelumnya (laporan
+  pengguna); tertukar kiri-kanan sudah diperbaiki di kode, belum diuji ulang di
+  perangkat; tes 10 menit belum dilakukan**
+
+### Hasil tes perangkat tahap 3a
+
+Tanggal 2026-12-09. Seluruh catatan di bawah adalah **LAPORAN PENGGUNA (bukan
+pengukuran dengan alat)** terhadap build sebelum commit `42eabe9`:
+
+- Log UART sekitar 62 detik: `i2s_rate=48000 Hz`, `dma_blocks=1000/s`,
+  `max_irq_us=1` (`10` pada detik pertama setelah boot), `txstall=0`,
+  `fifo_words=8` konstan, `tone_active=1`.
+- Log USB terlihat: `mount`, `set_interface`, `GET_RANGE 44100,48000`, dan
+  `SET rate 48000` diterima.
+- Kedua kanal bernada, diperiksa dengan dua IEM dan mikrofon dua HP menggunakan
+  aplikasi analisis spektrum yang sama.
+- **TEMUAN:** kanal kiri dan kanan tertukar (kiri terbaca ~2002 Hz, kanan
+  ~990 Hz). Penyebab dari pembacaan kode (`firmware/src/i2s_tone.pio`): kata
+  FIFO pertama keluar di kanal kanan (`LRCLK=1`). Perbaikan pada commit
+  `42eabe9` menukar urutan dua kata di buffer (`i2s_tone_samples.c`); **BELUM
+  diuji di perangkat**.
+- **Kalibrasi aplikasi analisis spektrum (laporan pengguna, 2026-12-09):**
+  nada referensi 1 kHz dan 2 kHz dari tone generator terbaca 990 Hz dan
+  2002 Hz pada aplikasi yang sama, sama dengan pembacaan nada dari DAC. Jadi
+  pergeseran itu berasal dari aplikasi, bukan dari clock DAC. Pada resolusi
+  aplikasi (sekitar 1%), nada DAC sama dengan nada referensi. Akurasi
+  frekuensi yang lebih halus (puluhan ppm) **TIDAK terukur** dan berstatus
+  **belum diuji**.
+- **BELUM dilakukan:** tes underrun 10 menit, level keluaran, timing I2S
+  terukur (tidak ada logic analyzer atau osiloskop), jitter, kualitas audio,
+  Android, dan audio dari USB ke DAC.
 
 ### Checklist tes perangkat tahap 3a
 
-Semua hasil berikut **belum terverifikasi**; catat alat, konfigurasi, dan
-hasil aktual sebelum mengubah status:
+Item berikut tetap **belum terverifikasi** atau **belum diuji ulang**; catat
+alat, konfigurasi, dan hasil aktual sebelum mengubah status:
 
-1. Dengan logic analyzer, periksa BCK 3,072 MHz, LRCK 48 kHz, 64 BCK per frame,
-   perubahan LRCK satu BCK sebelum MSB, serta data berubah pada tepi turun dan
-   stabil sebelum tepi naik. Uji logika/frekuensi tidak cukup untuk mengukur
-   jitter beberapa nanodetik.
-2. Dengan osiloskop sekitar 200 MHz bandwidth atau lebih, gunakan persistence/
-   histogram untuk mengukur variasi tepi BCK. Logic analyzer 24 MHz cukup
-   untuk frekuensi, urutan, dan fase kasar, bukan jitter beberapa nanodetik.
-   Bandingkan dengan clock 147,456 MHz/divider bulat hanya pada eksperimen
-   terpisah yang disetujui.
-3. Dengarkan kanal kiri 1 kHz dan kanan 2 kHz lewat masukan line-level. Jika
-   kanal tertukar, catat hasil sebelum perubahan kode; jangan langsung
-   sambungkan headphone. Jika tersedia, rekam output analog dan periksa FFT/
-   sideband; J-test dapat dipakai sebagai tes tambahan.
+1. Dengan logic analyzer (saat ini tidak tersedia), periksa BCK 3,072 MHz,
+   LRCK 48 kHz, 64 BCK per frame, perubahan LRCK satu BCK sebelum MSB, serta
+   data berubah pada tepi turun dan stabil sebelum tepi naik. Uji
+   logika/frekuensi tidak cukup untuk mengukur jitter beberapa nanodetik.
+2. Dengan osiloskop sekitar 200 MHz bandwidth atau lebih (saat ini tidak
+   tersedia), gunakan persistence/histogram untuk mengukur variasi tepi BCK.
+   Logic analyzer 24 MHz cukup untuk frekuensi, urutan, dan fase kasar, bukan
+   jitter beberapa nanodetik. Bandingkan dengan clock 147,456 MHz/divider
+   bulat hanya pada eksperimen terpisah yang disetujui.
+3. Uji ulang di perangkat sesudah perbaikan commit `42eabe9` lewat masukan
+   line-level agar kanal kiri terkonfirmasi 1 kHz dan kanan 2 kHz (jangan
+   langsung sambungkan headphone). Ukur level keluaran aktual; jika tersedia,
+   rekam output analog untuk FFT/sideband dan J-test.
 4. Selama 10 menit, periksa kira-kira 1000 blok DMA/detik dan pastikan
-   penghitung TXSTALL tetap nol. Catat reset berulang dan apakah nada mulai
-   bersih.
-5. Pastikan enumerasi USB tahap 2 dan echo CDC tetap bekerja ketika nada
-   berjalan.
+   penghitung `txstall` tetap nol (**belum dilakukan**). Catat reset berulang
+   dan apakah nada mulai bersih.
+5. Pastikan echo CDC serta penolakan rate di luar 44,1/48 kHz juga teruji
+   sambil nada berjalan (pada laporan pengguna 2026-12-09, log `mount`,
+   `set_interface`, `GET_RANGE 44100,48000`, dan `SET rate 48000` terlihat).
 
 ## Hasil tes perangkat tahap 1
 
