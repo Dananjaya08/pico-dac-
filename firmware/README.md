@@ -146,9 +146,11 @@ stream UAC2 belum terhubung ke DAC.
 - **Perbaikan urutan kanal (2026-12-09):** program PIO mengeluarkan kata FIFO
   pertama dengan `LRCLK=1` (kanan). Pada build integrasi `5201365`, pengisi
   buffer menulis kata kiri lebih dulu sehingga kanal kiri dan kanan tertukar
-  pada tes perangkat (laporan pengguna 2026-12-09). Commit `42eabe9` menukar
-  urutan penulisan kata di buffer (kata pertama kanan, kata kedua kiri) tanpa
-  mengubah program PIO; **belum diuji ulang di perangkat**.
+  pada tes perangkat awal (laporan pengguna 2026-12-09). Commit `42eabe9`
+  menukar urutan penulisan kata di buffer (kata pertama kanan, kata kedua
+  kiri) tanpa mengubah program PIO; setelah flash build `42eabe9`, tes
+  telinga oleh pengguna mengonfirmasi kiri 1 kHz dan kanan 2 kHz (tidak
+  tertukar lagi).
 - Dua buffer DMA ping-pong masing-masing memuat 48 frame (384 byte). Nada
   dimulai setelah sekitar 200 ms senyap: kiri 1 kHz (48 sampel/periode),
   kanan 2 kHz (24 sampel/periode). Setiap buffer adalah 1 ms audio; dua buffer
@@ -156,8 +158,7 @@ stream UAC2 belum terhubung ke DAC.
   Tabel sinus `const` dibaca saat inisialisasi sebelum DMA dimulai, lalu
   dikemas ke buffer SRAM. Amplitudo `10^(-30/20) = 0,0316228`; puncak
   PCM24 265271 dikemas left-aligned menjadi `67909376` pada kata 32-bit.
-  Kedua tabel dimulai pada sampel nol; urutan kanal fisik tetap harus diuji
-  ulang setelah perbaikan `42eabe9`.
+  Kedua tabel dimulai pada sampel nol.
 - FIFO PIO digabung untuk TX; DMA menulis kata 32-bit berdasarkan DREQ PIO.
   IRQ DMA menghitung blok, mengukur durasi teramati, dan menyiapkan ulang
   alamat/jumlah transfer kanal yang selesai. IRQ tidak melakukan logging,
@@ -194,42 +195,50 @@ stream UAC2 belum terhubung ke DAC.
   tabel, periode, puncak, dan rumus expected word packing (bukan eksekusi
   fungsi C pengisi buffer), bukan PIO/DMA atau hardware; skrip tersebut belum
   dijalankan ulang sesudah `42eabe9`.
-- **terbuild; nada terdengar di kedua kanal pada build sebelumnya (laporan
-  pengguna); tertukar kiri-kanan sudah diperbaiki di kode, belum diuji ulang di
-  perangkat; tes 10 menit belum dilakukan**
+- **lulus di perangkat (laporan pengguna): nada kiri 1 kHz dan kanan 2 kHz,
+  tes 10 menit tanpa underrun**
 
 ### Hasil tes perangkat tahap 3a
 
 Tanggal 2026-12-09. Seluruh catatan di bawah adalah **LAPORAN PENGGUNA (bukan
-pengukuran dengan alat)** terhadap build sebelum commit `42eabe9`:
+pengukuran dengan alat)**:
 
-- Log UART sekitar 62 detik: `i2s_rate=48000 Hz`, `dma_blocks=1000/s`,
-  `max_irq_us=1` (`10` pada detik pertama setelah boot), `txstall=0`,
-  `fifo_words=8` konstan, `tone_active=1`.
-- Log USB terlihat: `mount`, `set_interface`, `GET_RANGE 44100,48000`, dan
-  `SET rate 48000` diterima.
-- Kedua kanal bernada, diperiksa dengan dua IEM dan mikrofon dua HP menggunakan
-  aplikasi analisis spektrum yang sama.
-- **TEMUAN:** kanal kiri dan kanan tertukar (kiri terbaca ~2002 Hz, kanan
-  ~990 Hz). Penyebab dari pembacaan kode (`firmware/src/i2s_tone.pio`): kata
-  FIFO pertama keluar di kanal kanan (`LRCLK=1`). Perbaikan pada commit
-  `42eabe9` menukar urutan dua kata di buffer (`i2s_tone_samples.c`); **BELUM
-  diuji di perangkat**.
-- **Kalibrasi aplikasi analisis spektrum (laporan pengguna, 2026-12-09):**
-  nada referensi 1 kHz dan 2 kHz dari tone generator terbaca 990 Hz dan
-  2002 Hz pada aplikasi yang sama, sama dengan pembacaan nada dari DAC. Jadi
-  pergeseran itu berasal dari aplikasi, bukan dari clock DAC. Pada resolusi
-  aplikasi (sekitar 1%), nada DAC sama dengan nada referensi. Akurasi
-  frekuensi yang lebih halus (puluhan ppm) **TIDAK terukur** dan berstatus
-  **belum diuji**.
-- **BELUM dilakukan:** tes underrun 10 menit, level keluaran, timing I2S
-  terukur (tidak ada logic analyzer atau osiloskop), jitter, kualitas audio,
-  Android, dan audio dari USB ke DAC.
+1. **Uji setelah perbaikan commit `42eabe9` (2026-12-09):**
+   - **Tes telinga setelah flash build `42eabe9`:** kiri 1 kHz dan kanan
+     2 kHz (tidak tertukar lagi). Status: **terkonfirmasi pengguna**.
+   - **Tes 10 menit:** log UART disimpan ke file lewat skrip serial 600 detik.
+     Hasil hitungan pengguna: `602` baris status dengan `txstall=0`, `0` baris
+     dengan `txstall` bernilai 1 atau lebih, dan `602` baris
+     `dma_blocks=1000/s`. `txstall` adalah penghitung kumulatif sejak boot
+     (`firmware/src/i2s_tone.c` baris 161–165: membaca bit `TXSTALL` milik
+     PIO `FDEBUG`, membersihkannya, dan menambah penghitung), sehingga `0`
+     berarti tidak ada peristiwa FIFO kosong selama run.
+2. **Riwayat uji awal sebelum commit `42eabe9` (2026-12-09):**
+   - Log UART sekitar 62 detik: `i2s_rate=48000 Hz`, `dma_blocks=1000/s`,
+     `max_irq_us=1` (`10` pada detik pertama setelah boot), `txstall=0`,
+     `fifo_words=8` konstan, `tone_active=1`.
+   - Log USB terlihat: `mount`, `set_interface`, `GET_RANGE 44100,48000`, dan
+     `SET rate 48000` diterima.
+   - Kedua kanal bernada, diperiksa dengan dua IEM dan mikrofon dua HP
+     menggunakan aplikasi analisis spektrum yang sama.
+   - **TEMUAN awal (sudah diperbaiki di `42eabe9`):** kanal kiri dan kanan
+     tertukar (kiri terbaca ~2002 Hz, kanan ~990 Hz) karena program PIO
+     (`firmware/src/i2s_tone.pio`) mengeluarkan kata FIFO pertama pada kanal
+     kanan (`LRCLK=1`).
+   - **Kalibrasi aplikasi analisis spektrum (laporan pengguna, 2026-12-09):**
+     nada referensi 1 kHz dan 2 kHz dari tone generator terbaca 990 Hz dan
+     2002 Hz pada aplikasi yang sama, sama dengan pembacaan nada dari DAC.
+     Jadi pergeseran itu berasal dari aplikasi, bukan dari clock DAC. Pada
+     resolusi aplikasi (sekitar 1%), nada DAC sama dengan nada referensi.
+3. **Tetap BELUM dilakukan:** level keluaran, timing I2S terukur (tidak ada
+   logic analyzer atau osiloskop), jitter, akurasi frekuensi puluhan ppm,
+   kualitas audio, Android, dan audio dari USB ke DAC (tahap 3b, belum
+   dikerjakan).
 
 ### Checklist tes perangkat tahap 3a
 
-Item berikut tetap **belum terverifikasi** atau **belum diuji ulang**; catat
-alat, konfigurasi, dan hasil aktual sebelum mengubah status:
+Item berikut tetap **belum terverifikasi dengan alat ukur** atau belum diuji;
+catat alat, konfigurasi, dan hasil aktual sebelum mengubah status:
 
 1. Dengan logic analyzer (saat ini tidak tersedia), periksa BCK 3,072 MHz,
    LRCK 48 kHz, 64 BCK per frame, perubahan LRCK satu BCK sebelum MSB, serta
@@ -240,16 +249,17 @@ alat, konfigurasi, dan hasil aktual sebelum mengubah status:
    Logic analyzer 24 MHz cukup untuk frekuensi, urutan, dan fase kasar, bukan
    jitter beberapa nanodetik. Bandingkan dengan clock 147,456 MHz/divider
    bulat hanya pada eksperimen terpisah yang disetujui.
-3. Uji ulang di perangkat sesudah perbaikan commit `42eabe9` lewat masukan
-   line-level agar kanal kiri terkonfirmasi 1 kHz dan kanan 2 kHz (jangan
-   langsung sambungkan headphone). Ukur level keluaran aktual; jika tersedia,
-   rekam output analog untuk FFT/sideband dan J-test.
-4. Selama 10 menit, periksa kira-kira 1000 blok DMA/detik dan pastikan
-   penghitung `txstall` tetap nol (**belum dilakukan**). Catat reset berulang
-   dan apakah nada mulai bersih.
+3. Urutan kanal kiri 1 kHz dan kanan 2 kHz sudah **terkonfirmasi pengguna**
+   lewat tes telinga sesudah build `42eabe9`; tetap **belum dilakukan**
+   pengukuran level keluaran, akurasi frekuensi puluhan ppm, kualitas audio,
+   dan rekaman analog/FFT/J-test.
+4. Tes 10 menit tanpa underrun (`602` baris `txstall=0`, `0` baris
+   `txstall >= 1`, `602` baris `dma_blocks=1000/s`) sudah dilaporkan pengguna
+   lewat log UART pada skrip serial 600 detik.
 5. Pastikan echo CDC serta penolakan rate di luar 44,1/48 kHz juga teruji
-   sambil nada berjalan (pada laporan pengguna 2026-12-09, log `mount`,
-   `set_interface`, `GET_RANGE 44100,48000`, dan `SET rate 48000` terlihat).
+   sambil nada berjalan (pada laporan pengguna 2026-12-09 untuk build sebelum
+   `42eabe9`, log `mount`, `set_interface`, `GET_RANGE 44100,48000`, dan
+   `SET rate 48000` terlihat).
 
 ## Hasil tes perangkat tahap 1
 

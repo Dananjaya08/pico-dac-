@@ -5,17 +5,20 @@
 Pico DAC adalah proyek port USB DAC + DSP ke Waveshare RP2350-Plus. Firmware
 bring-up tahap 1 dan USB UAC2 + CDC tahap 2 sudah terbuild. Pengguna
 melaporkan hasil perangkat tahap 1 dari UART dan enumerasi/CDC tahap 2 pada
-2026-12-08; keduanya belum diverifikasi independen. Branch `fw/stage3a-i2s-tone` menambahkan nada uji I2S 48 kHz: **terbuild;
-nada terdengar di kedua kanal; tertukar kiri-kanan sudah diperbaiki di kode,
-belum diuji ulang di perangkat; tes 10 menit belum dilakukan**. Pada laporan
-pengguna 2026-12-09 (bukan pengukuran dengan alat) sebelum perbaikan kode,
-log UART ~62 detik dan log USB terlihat serta kedua kanal berbunyi, namun
-kiri dan kanan tertukar (~2002 Hz kiri, ~990 Hz kanan) karena program PIO
-mengeluarkan kata FIFO pertama saat `LRCLK=1`. Commit `42eabe9` membalik
-urutan dua kata pada buffer tanpa mengubah PIO, namun **belum diuji ulang di
-perangkat**. Audio USB belum dialirkan ke D/A. Wiring dan level sinyal Pico
-tetap **tidak terverifikasi dengan alat ukur**. Klaim spesifikasi produsen,
-risiko, dan batas buktinya serta catatan tahap 3b dirangkum di
+2026-12-08; keduanya belum diverifikasi independen. Branch `fw/stage3a-i2s-tone` menambahkan nada uji I2S 48 kHz: **lulus di
+perangkat (laporan pengguna): nada kiri 1 kHz dan kanan 2 kHz, tes 10 menit
+tanpa underrun**. Pada laporan pengguna 2026-12-09 (bukan pengukuran dengan
+alat), uji awal sebelum `42eabe9` menunjukkan kiri/kanan tertukar; setelah
+perbaikan urutan kata di `42eabe9` diflash, tes telinga mengonfirmasi kiri
+1 kHz dan kanan 2 kHz (**terkonfirmasi pengguna**) dan skrip serial 600 detik
+mencatat `602` baris status dengan `txstall=0` (`0` baris `txstall >= 1`)
+serta `602` baris `dma_blocks=1000/s`. **Tetap BELUM dilakukan:** level
+keluaran, timing I2S terukur (tidak ada logic analyzer atau osiloskop), jitter,
+akurasi frekuensi puluhan ppm, kualitas audio, Android, dan audio dari USB ke
+DAC (tahap 3b, belum dikerjakan). Wiring dan level sinyal Pico tetap **tidak
+terverifikasi dengan alat ukur**. Klaim spesifikasi produsen, risiko, dan
+batas buktinya serta catatan tahap 3b (kata FIFO pertama keluar di kanan, jadi
+jalur USB L/R harus ditukar lewat satu fungsi tunggal) dirangkum di
 [KNOWLEDGE.md](KNOWLEDGE.md).
 
 Build tahap 3a terbaru pada commit `42eabe9ba4613594a850f936cc2743d4e0d89208`
@@ -95,15 +98,14 @@ Item berikut **belum dikerjakan**:
 
 - Verifikasi fisik board, pinout, wiring, level tegangan, dan sambungan PCM5102A
   dengan alat ukur.
-- Uji ulang nada I2S tahap 3a sesudah commit `42eabe9`: pastikan kiri 1 kHz
-  dan kanan 2 kHz di perangkat, tes underrun 10 menit (`txstall=0`,
-  `dma_blocks=1000/s`), level keluaran, timing I2S terukur (tidak ada logic
-  analyzer atau osiloskop), jitter, akurasi frekuensi puluhan ppm, kualitas
-  audio, serta echo CDC / penolakan rate sambil nada berjalan.
+- Pengukuran yang tetap belum dilakukan pada tahap 3a: level keluaran, timing
+  I2S terukur (tidak ada logic analyzer atau osiloskop), jitter, akurasi
+  frekuensi puluhan ppm, kualitas audio, serta echo CDC / penolakan rate
+  sambil nada berjalan.
 - Riset derau catu daya dan jalur audio.
 - Konfirmasi independen enumerasi USB UAC2 + CDC dan perilaku GET/SET rate.
-- Streaming 48 kHz melalui PIO I2S, termasuk penerimaan USB, underrun, dan
-  kualitas audio.
+- Streaming 48 kHz dari USB ke DAC melalui PIO I2S (tahap 3b, belum
+  dikerjakan), termasuk penerimaan USB, underrun, dan kualitas audio.
 - Profil DSP float dan beban worst-case di M33.
 - Sinkronisasi perubahan state dari CDC/app dan OLED.
 - Uji Android, sample-rate 88.2/96 kHz, dan feedback endpoint.
@@ -111,8 +113,10 @@ Item berikut **belum dikerjakan**:
 
 ## Langkah berikutnya
 
-Langkah berikutnya adalah menguji ulang UF2 tahap 3a hasil commit `42eabe9` di
-perangkat (konfirmasi kiri 1 kHz dan kanan 2 kHz) serta menjalankan tes
-underrun 10 menit yang belum dilakukan; jangan mengklaim hasil sebelum ada
-laporan baru. Rencana port dan keputusan teknis ada di
+Tahap 3a berstatus **lulus di perangkat (laporan pengguna): nada kiri 1 kHz dan
+kanan 2 kHz, tes 10 menit tanpa underrun**; langkah berikutnya adalah
+perencanaan/implementasi tahap 3b (audio dari USB ke DAC, yang belum
+dikerjakan, dengan memperhatikan catatan penukaran urutan kata L/R di
+[KNOWLEDGE.md](KNOWLEDGE.md)) serta melengkapi pengukuran dengan alat bila
+perangkat ukur tersedia. Rencana port dan keputusan teknis ada di
 [RP2350_PORT_PLAN.md](RP2350_PORT_PLAN.md).
