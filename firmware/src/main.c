@@ -7,6 +7,7 @@
 #include "pico/stdlib.h"
 #include "tusb.h"
 #include "usb_device.h"
+#include "buttons.h"
 #include "i2s_tone.h"
 #include "i2s_tone_config.h"
 #include "oled.h"
@@ -44,6 +45,7 @@ int main(void)
     }
 
     (void)oled_init();
+    buttons_init();
 
     uint32_t iteration = 0;
     uint32_t previous_dma_blocks = 0;
@@ -59,6 +61,7 @@ int main(void)
         oled_flush_step();
 
         const uint64_t now_us = time_us_64();
+        buttons_poll(now_us);
         if (now_us >= next_report_us) {
             ++iteration;
 
