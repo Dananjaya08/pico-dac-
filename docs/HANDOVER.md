@@ -3,29 +3,23 @@
 ## Ringkasan
 
 Pico DAC adalah proyek port USB DAC + DSP ke Waveshare RP2350-Plus. Firmware
-bring-up tahap 1 dan USB UAC2 + CDC tahap 2 sudah terbuild. Pengguna
-melaporkan hasil perangkat tahap 1 dari UART dan enumerasi/CDC tahap 2 pada
-2026-12-08; keduanya belum diverifikasi independen. Branch `fw/stage3a-i2s-tone` menambahkan nada uji I2S 48 kHz: **lulus di
-perangkat (laporan pengguna): nada kiri 1 kHz dan kanan 2 kHz, tes 10 menit
-tanpa underrun**. Pada laporan pengguna 2026-12-09 (bukan pengukuran dengan
-alat), uji awal sebelum `42eabe9` menunjukkan kiri/kanan tertukar; setelah
-perbaikan urutan kata di `42eabe9` diflash, tes telinga mengonfirmasi kiri
-1 kHz dan kanan 2 kHz (**terkonfirmasi pengguna**) dan skrip serial 600 detik
-mencatat `602` baris status dengan `txstall=0` (`0` baris `txstall >= 1`)
-serta `602` baris `dma_blocks=1000/s`. **Tetap BELUM dilakukan:** level
-keluaran, timing I2S terukur (tidak ada logic analyzer atau osiloskop), jitter,
-akurasi frekuensi puluhan ppm, kualitas audio, Android, dan audio dari USB ke
-DAC (tahap 3b, belum dikerjakan). Wiring dan level sinyal Pico tetap **tidak
-terverifikasi dengan alat ukur**. Klaim spesifikasi produsen, risiko, dan
-batas buktinya serta catatan tahap 3b (kata FIFO pertama keluar di kanan, jadi
-jalur USB L/R harus ditukar lewat satu fungsi tunggal) dirangkum di
+bring-up tahap 1, USB UAC2 + CDC tahap 2, dan nada uji I2S 48 kHz tahap 3a
+ada di `main` (`29d5dda`); tahap 3a berstatus **lulus di perangkat (laporan
+pengguna): nada kiri 1 kHz dan kanan 2 kHz, tes 10 menit tanpa underrun**
+(pengukuran dengan alat belum dilakukan). Branch `fw/stage-oled-buttons`
+menambahkan driver OLED `I2C1` (`0x3C`), driver 4 tombol aktif-rendah, dan
+layar uji sambil mempertahankan nada uji I2S dan log UART per detik:
+**terbuild; belum dites di perangkat**. Wiring Pico fisik (termasuk PCM5102A,
+OLED `GP6`/`GP7`, dan tombol `GP10`–`GP13`) tetap **belum diuji**. Audio USB
+belum dialirkan ke D/A (tahap 3b, belum dikerjakan). Klaim spesifikasi
+produsen, risiko, dan batas buktinya serta catatan tahap 3b dirangkum di
 [KNOWLEDGE.md](KNOWLEDGE.md).
 
-Build tahap 3a terbaru pada commit `42eabe9ba4613594a850f936cc2743d4e0d89208`
+Build tahap OLED + tombol pada commit `29ad9e84c76061b0f02e0cb49eb2a06852e5540f`
 memakai Pico SDK 2.3.1 dan Arm GNU Toolchain 15.2.Rel1 (`arm-none-eabi-gcc`
-15.2.1 20251203); `.text` 37.688 B, `.data` 0 B, `.bss` 4.508 B, UF2
-68.096 B, tanpa warning/error. Status rinci build dan laporan tes ada di
-[firmware/README.md](../firmware/README.md).
+15.2.1 20251203); `.text` 44.696 B, `.data` 0 B, `.bss` 5.684 B, UF2
+81.920 B, tanpa warning/error. Status rinci build, wiring rencana, dan
+checklist tes ada di [firmware/README.md](../firmware/README.md).
 
 ## Peta repositori
 
@@ -96,8 +90,13 @@ Tautan commit: [main](https://github.com/Dananjaya08/HIFI-Dac/tree/31f96764e9cf7
 
 Item berikut **belum dikerjakan**:
 
-- Verifikasi fisik board, pinout, wiring, level tegangan, dan sambungan PCM5102A
-  dengan alat ukur.
+- Verifikasi fisik board, pinout, wiring (PCM5102A, OLED `GP6`/`GP7`, dan
+  tombol `GP10`–`GP13`), level tegangan, dan sambungan perangkat keras —
+  **belum diuji**.
+- Tes perangkat tahap OLED + tombol pada `fw/stage-oled-buttons`: scan
+  `I2C1`, tampilan layar uji OLED, respons 4 tombol + debounce 20 ms di UART
+  dan kotak indikator OLED, skenario tanpa OLED, serta `oled_flush_max_us`
+  dan kestabilan nada uji I2S/DMA — **belum dites di perangkat**.
 - Pengukuran yang tetap belum dilakukan pada tahap 3a: level keluaran, timing
   I2S terukur (tidak ada logic analyzer atau osiloskop), jitter, akurasi
   frekuensi puluhan ppm, kualitas audio, serta echo CDC / penolakan rate
@@ -113,10 +112,11 @@ Item berikut **belum dikerjakan**:
 
 ## Langkah berikutnya
 
-Tahap 3a berstatus **lulus di perangkat (laporan pengguna): nada kiri 1 kHz dan
-kanan 2 kHz, tes 10 menit tanpa underrun**; langkah berikutnya adalah
-perencanaan/implementasi tahap 3b (audio dari USB ke DAC, yang belum
-dikerjakan, dengan memperhatikan catatan penukaran urutan kata L/R di
-[KNOWLEDGE.md](KNOWLEDGE.md)) serta melengkapi pengukuran dengan alat bila
-perangkat ukur tersedia. Rencana port dan keputusan teknis ada di
-[RP2350_PORT_PLAN.md](RP2350_PORT_PLAN.md).
+Tahap OLED + tombol pada `fw/stage-oled-buttons` berstatus **terbuild; belum
+dites di perangkat** (wiring Pico fisik **belum diuji**). Langkah berikutnya
+adalah verifikasi wiring fisik OLED/tombol dan menjalankan checklist tes
+perangkat di [firmware/README.md](../firmware/README.md); jangan mengklaim
+hasil sebelum ada laporan uji. Setelah teruji, langkah selanjutnya adalah
+tahap 3b (audio dari USB ke DAC, belum dikerjakan) sesuai
+[RP2350_PORT_PLAN.md](RP2350_PORT_PLAN.md) dan catatan di
+[KNOWLEDGE.md](KNOWLEDGE.md).

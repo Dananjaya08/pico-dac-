@@ -10,14 +10,15 @@
   UART), GP15 belum dites**.
 - Build Pico SDK tahap 1: **lulus**; lihat hasil build di
   [firmware/README.md](../firmware/README.md).
-- Nada uji I2S 48 kHz tahap 3a pada branch `fw/stage3a-i2s-tone`
-  (commit perbaikan `42eabe9ba4613594a850f936cc2743d4e0d89208` setelah
-  integrasi `5201365ce7aaa357be76cd01ca9a8092b09a9a89`): **lulus di perangkat
-  (laporan pengguna): nada kiri 1 kHz dan kanan 2 kHz, tes 10 menit tanpa
-  underrun**. Artefak dan ukuran: lihat
-  [firmware/README.md](../firmware/README.md). Audio USB ke DAC (tahap 3b)
-  belum dikerjakan.
-- Verifikasi perangkat RP2350, pinout, dan wiring: **belum dilakukan**.
+- Nada uji I2S 48 kHz tahap 3a (`main` @ `29d5dda`, setelah perbaikan
+  `42eabe9ba4613594a850f936cc2743d4e0d89208`): **lulus di perangkat (laporan
+  pengguna): nada kiri 1 kHz dan kanan 2 kHz, tes 10 menit tanpa underrun**.
+  Audio USB ke DAC (tahap 3b) belum dikerjakan.
+- Tahap OLED + tombol pada branch `fw/stage-oled-buttons` (commit kode
+  `29ad9e84c76061b0f02e0cb49eb2a06852e5540f`): **terbuild; belum dites di
+  perangkat**. Wiring Pico fisik **belum diuji**.
+- Verifikasi perangkat RP2350, pinout, dan wiring dengan alat ukur: **belum
+  dilakukan**.
 - Dokumen ini memisahkan status desain, build, dan tes perangkat; tidak ada
   fitur target yang dinyatakan berfungsi.
 
@@ -40,7 +41,10 @@
    **belum dikerjakan**.
 5. CDC + app: state dan kontrol tanpa desinkronisasi dengan kontrol lokal —
    **belum dikerjakan**.
-6. OLED: UX dan paritas profil dengan aplikasi — **belum dikerjakan**.
+6. OLED dan tombol: driver I2C1 OLED, 4 tombol debounced, dan layar uji
+   pada branch `fw/stage-oled-buttons` — **terbuild; belum dites di
+   perangkat** (wiring Pico fisik **belum diuji**). UX menu lengkap dan
+   paritas profil dengan aplikasi — **belum dikerjakan**.
 7. Evaluasi 88.2/96 kHz setelah USB, FIFO/buffer, clock, dan DSP terukur —
    **belum dikerjakan**.
 8. Riset HID Consumer Control untuk volume host — **belum dikerjakan**.
@@ -96,10 +100,23 @@
      kualitas audio, Android, dan audio dari USB ke DAC (tahap 3b, belum
      dikerjakan).
 
+4. Tahap OLED + tombol pada branch `fw/stage-oled-buttons`, commit
+   `29ad9e84c76061b0f02e0cb49eb2a06852e5540f`: **terbuild; belum dites di
+   perangkat**. Driver OLED `I2C1` (`GP6`/`GP7`, `0x3C`), scan I2C boot,
+   4 tombol aktif-rendah (`GP10`–`GP13`, debounce 20 ms), dan layar uji
+   sambil mempertahankan nada uji I2S dan log UART; wiring Pico fisik tetap
+   **belum diuji**.
+
 ## Tes perangkat yang tertunda
 
-- Verifikasi fisik board, pinout, wiring, level tegangan, dan koneksi PCM5102A
-  dengan alat ukur — **belum dikerjakan** (belum ada pengukuran dengan alat).
+- Verifikasi fisik board, pinout, wiring (termasuk OLED `GP6`/`GP7` dan 4
+  tombol `GP10`–`GP13`), level tegangan, dan koneksi PCM5102A — **belum diuji
+  / belum dilakukan dengan alat ukur**.
+- Tes perangkat tahap OLED + tombol: scan `I2C1` `0x08`–`0x77`, tampilan layar
+  uji OLED (`PICO DAC`, `clk_sys` MHz, status `I2S tone`, kotak `UP DN OK BK`),
+  event tombol + debounce 20 ms di UART, skenario tanpa OLED di `0x3C`, serta
+  `oled_flush_max_us` dan kestabilan nada uji I2S/DMA selama pembaruan layar —
+  **belum dites di perangkat**.
 - Level keluaran, timing I2S terukur (tidak ada logic analyzer atau
   osiloskop), jitter, akurasi frekuensi puluhan ppm, kualitas audio, dan echo
   CDC saat I2S aktif — **belum dilakukan / belum diuji**.

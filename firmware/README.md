@@ -1,11 +1,13 @@
 # Firmware Pico DAC: bring-up USB dan nada I2S
 
-Firmware tahap 1 dan enumerasi UAC2 playback-only + CDC-ACM tahap 2 sudah
-digabung ke `main`. Cabang `fw/stage3a-i2s-tone` menambahkan nada uji mandiri
-48 kHz melalui PIO I2S ke PCM5102A. Ini belum merupakan jalur audio USB ke DAC:
-paket audio USB tetap dibuang. DSP, OLED, dan tombol belum diimplementasikan.
-Hasil tes tahap 1 dan 2 di bawah adalah laporan pengguna dan belum diverifikasi
-secara independen.
+Firmware tahap 1, enumerasi UAC2 playback-only + CDC-ACM tahap 2, serta nada
+uji I2S 48 kHz tahap 3a sudah digabung ke `main`. Cabang
+`fw/stage-oled-buttons` menambahkan driver OLED I2C1 (`0x3C`), driver 4 tombol
+aktif-rendah, dan layar uji sambil tetap menjalankan nada uji I2S dan log
+UART per detik. Ini belum merupakan jalur audio USB ke DAC: paket audio USB
+tetap dibuang, dan DSP maupun UI menu penuh belum diimplementasikan. Hasil tes
+tahap 1, 2, dan 3a di bawah adalah laporan pengguna dan belum diverifikasi
+dengan alat ukur.
 
 ## Target dan toolchain
 
@@ -66,7 +68,8 @@ bergantung pada mesin; jangan memakai path sementara dari sesi build lama.
 Nama UF2 yang dihasilkan:
 
 - Build tahap 2 pada commit tahap 2: `firmware/build/pico_dac_stage2.uf2`
-- Build saat ini pada branch tahap 3a: `firmware/build/pico_dac_stage3a.uf2`
+- Build tahap 3a dan cabang `fw/stage-oled-buttons` saat ini:
+  `firmware/build/pico_dac_stage3a.uf2`
 
 Gunakan artefak dari branch/commit tahap yang hendak diuji dan pastikan nama
 UF2 cocok sebelum flashing.
@@ -260,6 +263,85 @@ catat alat, konfigurasi, dan hasil aktual sebelum mengubah status:
    sambil nada berjalan (pada laporan pengguna 2026-12-09 untuk build sebelum
    `42eabe9`, log `mount`, `set_interface`, `GET_RANGE 44100,48000`, dan
    `SET rate 48000` terlihat).
+
+## Tahap OLED dan tombol (`fw/stage-oled-buttons`)
+
+Cabang `fw/stage-oled-buttons` menambahkan driver OLED SSD1306/SSD1315 128×64,
+driver 4 tombol aktif-rendah, dan layar uji tanpa mengubah descriptor USB,
+ID USB, konfigurasi TinyUSB, program PIO, DMA, `i2s_tone*`, maupun format CDC.
+
+### Wiring rencana OLED dan tombol
+
+Seluruh mapping di bawah berasal dari dokumentasi ESP dan diagram pin SDK;
+**wiring Pico fisik tetap belum diuji**:
+
+- **OLED SSD1306/SSD1315 (128×64, alamat `0x3C`, `I2C1` `400 kHz`):**
+  - `SDA` → `GP6` (dengan `gpio_pull_up` internal aktif)
+  - `SCL` → `GP7` (dengan `gpio_pull_up` internal aktif)
+  - `VCC` → `3,3 V`, `GND` → `GND`
+- **4 tombol aktif-rendah (dengan `gpio_pull_up` internal, kaki lain ke `GND`):**
+  - `UP` → `GP10`
+  - `DOWN` → `GP11`
+  - `OK` → `GP12`
+  - `BACK` → `GP13`
+
+### Perilaku firmware OLED dan tombol
+
+- Saat boot, firmware memindai `I2C1` pada alamat `0x08`–`0x77` dan mencetak
+  alamat yang ditemukan lewat UART. Jika OLED tidak ditemukan di `0x3C`,
+  peringatan dicetak ke UART dan firmware tetap berjalan tanpa crash (tombol
+  tetap bekerja).
+- Inisialisasi OLED memakai urutan perintah teruji dari
+  `reference/esp32/oled_ui.c` (`0xA1` segment remap, `0xC8` COM scan dec),
+  framebuffer statis 1024 byte, font 5×7 (`0x20`–`0x7E`), dan primitif teks/kotak
+  tanpa `malloc`.
+- Semua akses I2C dan cetak UART dilakukan dari loop utama. Flush OLED menulis
+  paling banyak satu halaman (128 byte) per iterasi loop dan hanya jika ada
+  halaman dirty; durasi flush terlama dicatat sebagai `oled_flush_max_us` pada
+  baris status UART per detik.
+- Empat tombol dipolling dari loop utama dengan debounce 20 ms dan mencetak
+  event `press`/`release` beserta `uptime_ms` ke UART.
+- Layar uji menampilkan baris judul `"PICO DAC"`, `clk_sys` dalam MHz, status
+  nada I2S (`AKTIF`/`TIDAK`), dan empat indikator kotak `UP DN OK BK` yang
+  terisi saat ditekan. Layar hanya diperbarui saat ada perubahan, maksimal 20
+  kali per detik (interval minimal 50 ms).
+
+### Hasil build tahap OLED + tombol
+
+- Tanggal: 2026-12-10
+- Commit kode: `29ad9e84c76061b0f02e0cb49eb2a06852e5540f` (rangkaian commit
+  `b480360`, `1f07bea`, `29ad9e8` di `fw/stage-oled-buttons`)
+- Pico SDK: `2.3.1`; compiler: Arm GNU Toolchain `15.2.Rel1` (Build arm-15.86,
+  `arm-none-eabi-gcc` `15.2.1 20251203`)
+- `.text`: 44.696 byte; `.data`: 0 byte; `.bss`: 5.684 byte
+- UF2 `pico_dac_stage3a.uf2`: 81.920 byte; dikenali `picotool info` sebagai
+  RP2350 ARM Secure
+- Build bersih dari awal (`firmware/build` dihapus dulu) lulus tanpa warning
+  maupun error.
+- **terbuild; belum dites di perangkat**
+
+### Checklist tes perangkat tahap OLED + tombol
+
+Semua item berikut **belum diuji**; wiring Pico fisik **belum diuji**:
+
+1. Verifikasi koneksi fisik OLED (`SDA=GP6`, `SCL=GP7`, `3,3 V`, `GND`) dan 4
+   tombol (`UP=GP10`, `DOWN=GP11`, `OK=GP12`, `BACK=GP13` ke `GND`) sebelum
+   menyalakan daya.
+2. Flash `firmware/build/pico_dac_stage3a.uf2` hasil build
+   `fw/stage-oled-buttons`, buka port COM UART (`115200 8N1`), dan periksa
+   hasil scan `I2C1 (0x08-0x77)` saat boot (`0x3C` terdeteksi).
+3. Uji juga tanpa OLED terpasang (opsional sebelum/sesudah OLED): pastikan
+   peringatan tidak ditemukannya `0x3C` tampil di UART, firmware tidak crash,
+   dan tombol tetap mencetak event.
+4. Periksa tampilan OLED: judul `"PICO DAC"` tegak (tidak terbalik/cermin),
+   `clk_sys: 150 MHz`, `I2S tone: AKTIF`, serta empat kotak `UP DN OK BK`.
+5. Tekan dan lepas setiap tombol satu per satu maupun bersamaan: pastikan kotak
+   indikator yang sesuai terisi saat ditekan dan kembali outline saat dilepas,
+   serta event `button=... event=press/release uptime_ms=...` muncul di UART
+   tanpa pantulan ganda (debounce 20 ms).
+6. Pastikan nada uji I2S (`1 kHz` kiri / `2 kHz` kanan), `dma_blocks=1000/s`,
+   `txstall=0`, dan `oled_flush_max_us` di baris status UART per detik tetap
+   normal selama penekanan tombol dan pembaruan layar.
 
 ## Hasil tes perangkat tahap 1
 
