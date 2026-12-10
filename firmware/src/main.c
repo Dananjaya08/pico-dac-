@@ -9,6 +9,7 @@
 #include "usb_device.h"
 #include "i2s_tone.h"
 #include "i2s_tone_config.h"
+#include "oled.h"
 
 #define INDICATOR_GPIO 15u
 
@@ -42,6 +43,8 @@ int main(void)
             I2S_TONE_SYS_CLOCK_HZ);
     }
 
+    (void)oled_init();
+
     uint32_t iteration = 0;
     uint32_t previous_dma_blocks = 0;
     bool indicator_state = false;
@@ -53,6 +56,7 @@ int main(void)
         if (i2s_started) {
             i2s_tone_poll();
         }
+        oled_flush_step();
 
         const uint64_t now_us = time_us_64();
         if (now_us >= next_report_us) {
@@ -62,12 +66,14 @@ int main(void)
                    " clk_sys=%" PRIu32 " Hz"
                    " clk_usb=%" PRIu32 " Hz"
                    " clk_peri=%" PRIu32 " Hz"
-                   " uptime_ms=%llu\r\n",
+                   " uptime_ms=%llu"
+                   " oled_flush_max_us=%" PRIu32 "\r\n",
                    iteration,
                    clock_get_hz(clk_sys),
                    clock_get_hz(clk_usb),
                    clock_get_hz(clk_peri),
-                   (unsigned long long)(now_us / 1000));
+                   (unsigned long long)(now_us / 1000),
+                   oled_get_flush_max_us());
 
             if (i2s_started) {
                 const i2s_tone_stats_t stats = i2s_tone_take_stats();

@@ -34,12 +34,14 @@ add_executable(pico_dac_stage3a
     src/i2s_tone.c
     src/main.c
     src/i2s_tone_samples.c
+    src/oled.c
     src/usb_descriptors.c
     src/usb_device.c
 )
 
 target_link_libraries(pico_dac_stage3a
     hardware_dma
+    hardware_i2c
     hardware_irq
     hardware_pio
     pico_stdlib
