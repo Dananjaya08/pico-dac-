@@ -14,11 +14,13 @@
   `42eabe9ba4613594a850f936cc2743d4e0d89208`): **lulus di perangkat (laporan
   pengguna): nada kiri 1 kHz dan kanan 2 kHz, tes 10 menit tanpa underrun**.
   Audio USB ke DAC (tahap 3b) belum dikerjakan.
-- Tahap OLED + tombol pada branch `fw/stage-oled-buttons` (commit kode
-  `29ad9e84c76061b0f02e0cb49eb2a06852e5540f`): **terbuild; belum dites di
-  perangkat**. Wiring Pico fisik **belum diuji**.
+- Tahap OLED + tombol pada branch `fw/stage-oled-buttons` (`134aca4` /
+  commit kode `29ad9e84c76061b0f02e0cb49eb2a06852e5540f`): **lulus di
+  perangkat (laporan pengguna)** pada 2026-12-10 (bukan pengukuran dengan
+  alat; lihat rincian di bawah dan [firmware/README.md](../firmware/README.md)).
 - Verifikasi perangkat RP2350, pinout, dan wiring dengan alat ukur: **belum
-  dilakukan**.
+  dilakukan** (pengguna melaporkan wiring OLED `GP6`/`GP7` dan tombol
+  `GP10`–`GP13` berfungsi pada tes tahap OLED + tombol).
 - Dokumen ini memisahkan status desain, build, dan tes perangkat; tidak ada
   fitur target yang dinyatakan berfungsi.
 
@@ -42,9 +44,9 @@
 5. CDC + app: state dan kontrol tanpa desinkronisasi dengan kontrol lokal —
    **belum dikerjakan**.
 6. OLED dan tombol: driver I2C1 OLED, 4 tombol debounced, dan layar uji
-   pada branch `fw/stage-oled-buttons` — **terbuild; belum dites di
-   perangkat** (wiring Pico fisik **belum diuji**). UX menu lengkap dan
-   paritas profil dengan aplikasi — **belum dikerjakan**.
+   pada branch `fw/stage-oled-buttons` — **lulus di perangkat (laporan
+   pengguna)**. Tombol tekan lama (long press), UX antarmuka menu lengkap, dan
+   paritas profil dengan aplikasi — **belum dikerjakan / belum diuji**.
 7. Evaluasi 88.2/96 kHz setelah USB, FIFO/buffer, clock, dan DSP terukur —
    **belum dikerjakan**.
 8. Riset HID Consumer Control untuk volume host — **belum dikerjakan**.
@@ -100,23 +102,39 @@
      kualitas audio, Android, dan audio dari USB ke DAC (tahap 3b, belum
      dikerjakan).
 
-4. Tahap OLED + tombol pada branch `fw/stage-oled-buttons`, commit
-   `29ad9e84c76061b0f02e0cb49eb2a06852e5540f`: **terbuild; belum dites di
-   perangkat**. Driver OLED `I2C1` (`GP6`/`GP7`, `0x3C`), scan I2C boot,
-   4 tombol aktif-rendah (`GP10`–`GP13`, debounce 20 ms), dan layar uji
-   sambil mempertahankan nada uji I2S dan log UART; wiring Pico fisik tetap
-   **belum diuji**.
+4. Tahap OLED + tombol pada branch `fw/stage-oled-buttons` (`134aca4` / commit
+   kode `29ad9e84c76061b0f02e0cb49eb2a06852e5540f`): **lulus di perangkat
+   (laporan pengguna)**.
+   - **Laporan pengguna 2026-12-10 (bukan pengukuran dengan alat):**
+     - Log UART saat boot: `"I2C1 scan (0x08-0x77, SDA=GP6, SCL=GP7): 0x3C"`
+       dan `"OLED SSD1306/SSD1315 initialized at 0x3C"`. Wiring OLED `SDA=GP6`
+       dan `SCL=GP7` berfungsi.
+     - Tombol `UP` (`GP10`), `DOWN` (`GP11`), `OK` (`GP12`), `BACK` (`GP13`):
+       setiap tekan dan lepas menghasilkan satu event `press` dan satu event
+       `release` di UART, tanpa event ganda akibat pantulan.
+     - Selama OLED dan tombol aktif, baris status I2S tetap `txstall=0`,
+       `dma_blocks=1000/s` (dua jendela `1003/s` dan `997/s` yang saling
+       meniadakan adalah jitter batas jendela log), `max_irq_us=1`,
+       `tone_active=1`.
+     - `oled_flush_max_us=3489` (flush satu halaman 128 byte pada I2C 400 kHz,
+       kira-kira 3,5 ms). Flush memblokir loop utama sekitar 3,5 ms per
+       halaman dan harus dipertimbangkan saat tahap 3b menambah beban di loop
+       utama.
+     - Pengguna melaporkan `"semua berjalan dengan baik"`. Layar menampilkan
+       judul dan indikator tombol: **teks tegak**.
+   - **Tetap BELUM dilakukan:** tes lama (jam-jaman) OLED dan tombol bersamaan
+     dengan audio USB, Android, tombol tekan lama (long press), antarmuka
+     menu, dan audio dari USB ke DAC (tahap 3b).
 
 ## Tes perangkat yang tertunda
 
-- Verifikasi fisik board, pinout, wiring (termasuk OLED `GP6`/`GP7` dan 4
-  tombol `GP10`–`GP13`), level tegangan, dan koneksi PCM5102A — **belum diuji
-  / belum dilakukan dengan alat ukur**.
-- Tes perangkat tahap OLED + tombol: scan `I2C1` `0x08`–`0x77`, tampilan layar
-  uji OLED (`PICO DAC`, `clk_sys` MHz, status `I2S tone`, kotak `UP DN OK BK`),
-  event tombol + debounce 20 ms di UART, skenario tanpa OLED di `0x3C`, serta
-  `oled_flush_max_us` dan kestabilan nada uji I2S/DMA selama pembaruan layar —
-  **belum dites di perangkat**.
+- Verifikasi fisik board, pinout, wiring, level tegangan, dan koneksi PCM5102A
+  dengan alat ukur — **belum dilakukan dengan alat ukur** (wiring OLED
+  `GP6`/`GP7` dan tombol `GP10`–`GP13` dilaporkan berfungsi oleh pengguna pada
+  2026-12-10).
+- Tes lama (jam-jaman) OLED dan tombol bersamaan dengan audio USB, skenario
+  tanpa OLED di `0x3C`, tombol tekan lama (long press), dan antarmuka menu —
+  **belum dilakukan / belum diuji**.
 - Level keluaran, timing I2S terukur (tidak ada logic analyzer atau
   osiloskop), jitter, akurasi frekuensi puluhan ppm, kualitas audio, dan echo
   CDC saat I2S aktif — **belum dilakukan / belum diuji**.

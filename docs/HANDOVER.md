@@ -9,11 +9,21 @@ pengguna): nada kiri 1 kHz dan kanan 2 kHz, tes 10 menit tanpa underrun**
 (pengukuran dengan alat belum dilakukan). Branch `fw/stage-oled-buttons`
 menambahkan driver OLED `I2C1` (`0x3C`), driver 4 tombol aktif-rendah, dan
 layar uji sambil mempertahankan nada uji I2S dan log UART per detik:
-**terbuild; belum dites di perangkat**. Wiring Pico fisik (termasuk PCM5102A,
-OLED `GP6`/`GP7`, dan tombol `GP10`–`GP13`) tetap **belum diuji**. Audio USB
-belum dialirkan ke D/A (tahap 3b, belum dikerjakan). Klaim spesifikasi
-produsen, risiko, dan batas buktinya serta catatan tahap 3b dirangkum di
-[KNOWLEDGE.md](KNOWLEDGE.md).
+**lulus di perangkat (laporan pengguna)** pada 2026-12-10 (build `134aca4` /
+kode `29ad9e8`). Menurut laporan pengguna (bukan pengukuran dengan alat):
+scan boot menemukan `0x3C` dan OLED terinisialisasi (wiring `SDA=GP6`,
+`SCL=GP7` berfungsi), 4 tombol (`GP10`–`GP13`) memberi satu `press` dan satu
+`release` tanpa pantulan, layar menampilkan judul dan indikator tombol dengan
+**teks tegak**, baris status I2S tetap (`txstall=0`, `dma_blocks=1000/s`
+dengan dua jendela `1003/s` dan `997/s` akibat jitter batas jendela log,
+`max_irq_us=1`, `tone_active=1`), dan `oled_flush_max_us=3489` (~3,5 ms per
+halaman 128 byte pada I2C 400 kHz; memblokir loop utama ~3,5 ms per halaman
+dan harus dipertimbangkan saat tahap 3b menambah beban di loop utama).
+**Tetap BELUM dilakukan:** tes lama (jam-jaman) OLED dan tombol bersamaan
+dengan audio USB, Android, tombol tekan lama (long press), antarmuka menu, dan
+audio dari USB ke DAC (tahap 3b). Pengukuran dengan alat ukur pada board dan
+wiring tetap **belum dilakukan**. Klaim spesifikasi produsen, risiko, dan
+batas buktinya serta catatan tahap 3b dirangkum di [KNOWLEDGE.md](KNOWLEDGE.md).
 
 Build tahap OLED + tombol pada commit `29ad9e84c76061b0f02e0cb49eb2a06852e5540f`
 memakai Pico SDK 2.3.1 dan Arm GNU Toolchain 15.2.Rel1 (`arm-none-eabi-gcc`
@@ -90,13 +100,13 @@ Tautan commit: [main](https://github.com/Dananjaya08/HIFI-Dac/tree/31f96764e9cf7
 
 Item berikut **belum dikerjakan**:
 
-- Verifikasi fisik board, pinout, wiring (PCM5102A, OLED `GP6`/`GP7`, dan
-  tombol `GP10`–`GP13`), level tegangan, dan sambungan perangkat keras —
-  **belum diuji**.
-- Tes perangkat tahap OLED + tombol pada `fw/stage-oled-buttons`: scan
-  `I2C1`, tampilan layar uji OLED, respons 4 tombol + debounce 20 ms di UART
-  dan kotak indikator OLED, skenario tanpa OLED, serta `oled_flush_max_us`
-  dan kestabilan nada uji I2S/DMA — **belum dites di perangkat**.
+- Verifikasi fisik board, pinout, wiring, level tegangan, dan sambungan PCM5102A
+  dengan alat ukur — **belum dilakukan dengan alat ukur** (wiring OLED
+  `GP6`/`GP7` dan tombol `GP10`–`GP13` dilaporkan berfungsi oleh pengguna pada
+  2026-12-10).
+- Yang tetap belum dilakukan pada tahap OLED + tombol: tes lama (jam-jaman)
+  OLED dan tombol bersamaan dengan audio USB, skenario tanpa OLED di `0x3C`,
+  tombol tekan lama (long press), dan antarmuka menu.
 - Pengukuran yang tetap belum dilakukan pada tahap 3a: level keluaran, timing
   I2S terukur (tidak ada logic analyzer atau osiloskop), jitter, akurasi
   frekuensi puluhan ppm, kualitas audio, serta echo CDC / penolakan rate
@@ -112,11 +122,10 @@ Item berikut **belum dikerjakan**:
 
 ## Langkah berikutnya
 
-Tahap OLED + tombol pada `fw/stage-oled-buttons` berstatus **terbuild; belum
-dites di perangkat** (wiring Pico fisik **belum diuji**). Langkah berikutnya
-adalah verifikasi wiring fisik OLED/tombol dan menjalankan checklist tes
-perangkat di [firmware/README.md](../firmware/README.md); jangan mengklaim
-hasil sebelum ada laporan uji. Setelah teruji, langkah selanjutnya adalah
-tahap 3b (audio dari USB ke DAC, belum dikerjakan) sesuai
-[RP2350_PORT_PLAN.md](RP2350_PORT_PLAN.md) dan catatan di
+Tahap OLED + tombol pada `fw/stage-oled-buttons` berstatus **lulus di
+perangkat (laporan pengguna)** (catatan `oled_flush_max_us=3489`, ~3,5 ms
+blocking loop utama per halaman 128 byte pada I2C 400 kHz, harus
+dipertimbangkan untuk beban loop utama pada tahap 3b). Langkah berikutnya
+adalah perencanaan/implementasi tahap 3b (audio dari USB ke DAC, belum
+dikerjakan) sesuai [RP2350_PORT_PLAN.md](RP2350_PORT_PLAN.md) dan catatan di
 [KNOWLEDGE.md](KNOWLEDGE.md).

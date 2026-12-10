@@ -270,10 +270,12 @@ Cabang `fw/stage-oled-buttons` menambahkan driver OLED SSD1306/SSD1315 128×64,
 driver 4 tombol aktif-rendah, dan layar uji tanpa mengubah descriptor USB,
 ID USB, konfigurasi TinyUSB, program PIO, DMA, `i2s_tone*`, maupun format CDC.
 
-### Wiring rencana OLED dan tombol
+### Wiring OLED dan tombol
 
-Seluruh mapping di bawah berasal dari dokumentasi ESP dan diagram pin SDK;
-**wiring Pico fisik tetap belum diuji**:
+Mapping di bawah berasal dari dokumentasi ESP dan diagram pin SDK. Pada
+laporan pengguna tanggal 2026-12-10, wiring OLED (`SDA=GP6`, `SCL=GP7`) dan
+4 tombol (`GP10`–`GP13`) **berfungsi menurut laporan pengguna** (bukan
+pengukuran dengan alat):
 
 - **OLED SSD1306/SSD1315 (128×64, alamat `0x3C`, `I2C1` `400 kHz`):**
   - `SDA` → `GP6` (dengan `gpio_pull_up` internal aktif)
@@ -318,30 +320,57 @@ Seluruh mapping di bawah berasal dari dokumentasi ESP dan diagram pin SDK;
   RP2350 ARM Secure
 - Build bersih dari awal (`firmware/build` dihapus dulu) lulus tanpa warning
   maupun error.
-- **terbuild; belum dites di perangkat**
+- **lulus di perangkat (laporan pengguna)**
+
+### Hasil tes perangkat tahap OLED + tombol
+
+Tanggal 2026-12-10, pada build dari cabang `fw/stage-oled-buttons` (`134aca4` /
+kode `29ad9e8`). Seluruh catatan di bawah adalah **LAPORAN PENGGUNA (bukan
+pengukuran dengan alat)**:
+
+1. **Log UART saat boot:** `"I2C1 scan (0x08-0x77, SDA=GP6, SCL=GP7): 0x3C"`
+   dan `"OLED SSD1306/SSD1315 initialized at 0x3C"`. Wiring OLED `SDA=GP6` dan
+   `SCL=GP7` berfungsi.
+2. **Tombol `UP` (`GP10`), `DOWN` (`GP11`), `OK` (`GP12`), `BACK` (`GP13`):**
+   setiap tekan dan lepas menghasilkan satu event `press` dan satu event
+   `release` di UART, tanpa event ganda akibat pantulan.
+3. **Status I2S selama OLED dan tombol aktif:** baris status I2S tetap
+   `txstall=0`, `dma_blocks=1000/s` (dua jendela `1003/s` dan `997/s` yang
+   saling meniadakan adalah jitter batas jendela log), `max_irq_us=1`,
+   `tone_active=1`.
+4. **Durasi flush OLED:** `oled_flush_max_us=3489` (flush satu halaman
+   128 byte pada I2C 400 kHz, kira-kira 3,5 ms). Flush ini memblokir loop
+   utama sekitar 3,5 ms per halaman dan harus dipertimbangkan saat tahap 3b
+   menambah beban di loop utama.
+5. **Tampilan layar:** pengguna melaporkan `"semua berjalan dengan baik"`.
+   Layar menampilkan judul dan indikator tombol: **teks tegak**.
+6. **Tetap BELUM dilakukan:** tes lama (jam-jaman) OLED dan tombol bersamaan
+   dengan audio USB, Android, tombol tekan lama (long press), antarmuka menu,
+   dan audio dari USB ke DAC (tahap 3b).
 
 ### Checklist tes perangkat tahap OLED + tombol
 
-Semua item berikut **belum diuji**; wiring Pico fisik **belum diuji**:
+Status tahap ini: **lulus di perangkat (laporan pengguna)** untuk butir yang
+dilaporkan di atas; item yang belum diuji tetap dicatat apa adanya:
 
-1. Verifikasi koneksi fisik OLED (`SDA=GP6`, `SCL=GP7`, `3,3 V`, `GND`) dan 4
-   tombol (`UP=GP10`, `DOWN=GP11`, `OK=GP12`, `BACK=GP13` ke `GND`) sebelum
-   menyalakan daya.
-2. Flash `firmware/build/pico_dac_stage3a.uf2` hasil build
-   `fw/stage-oled-buttons`, buka port COM UART (`115200 8N1`), dan periksa
-   hasil scan `I2C1 (0x08-0x77)` saat boot (`0x3C` terdeteksi).
-3. Uji juga tanpa OLED terpasang (opsional sebelum/sesudah OLED): pastikan
-   peringatan tidak ditemukannya `0x3C` tampil di UART, firmware tidak crash,
-   dan tombol tetap mencetak event.
-4. Periksa tampilan OLED: judul `"PICO DAC"` tegak (tidak terbalik/cermin),
-   `clk_sys: 150 MHz`, `I2S tone: AKTIF`, serta empat kotak `UP DN OK BK`.
-5. Tekan dan lepas setiap tombol satu per satu maupun bersamaan: pastikan kotak
-   indikator yang sesuai terisi saat ditekan dan kembali outline saat dilepas,
-   serta event `button=... event=press/release uptime_ms=...` muncul di UART
-   tanpa pantulan ganda (debounce 20 ms).
-6. Pastikan nada uji I2S (`1 kHz` kiri / `2 kHz` kanan), `dma_blocks=1000/s`,
-   `txstall=0`, dan `oled_flush_max_us` di baris status UART per detik tetap
-   normal selama penekanan tombol dan pembaruan layar.
+1. Verifikasi koneksi fisik OLED (`SDA=GP6`, `SCL=GP7`) dan 4 tombol
+   (`GP10`–`GP13` ke `GND`) — **terkonfirmasi berfungsi oleh pengguna** pada
+   2026-12-10 (pengukuran dengan alat belum dilakukan).
+2. Scan `I2C1 (0x08-0x77)` dan inisialisasi `0x3C` di UART — **terkonfirmasi
+   pengguna** (`"I2C1 scan (0x08-0x77, SDA=GP6, SCL=GP7): 0x3C"` dan
+   `"OLED SSD1306/SSD1315 initialized at 0x3C"`).
+3. Skenario tanpa OLED terpasang di `0x3C` — **belum diuji**.
+4. Tampilan layar OLED: judul dan indikator tombol tampil **teks tegak**
+   (**terkonfirmasi pengguna**).
+5. Tekan/lepas 4 tombol menghasilkan masing-masing satu event `press` dan satu
+   event `release` di UART tanpa event ganda akibat pantulan — **terkonfirmasi
+   pengguna**.
+6. Baris status I2S saat OLED dan tombol aktif (`txstall=0`,
+   `dma_blocks=1000/s`, `max_irq_us=1`, `tone_active=1`) serta
+   `oled_flush_max_us=3489` (~3,5 ms per halaman) — **terkonfirmasi pengguna**.
+7. Tetap **belum dilakukan**: tes lama (jam-jaman) OLED dan tombol bersamaan
+   dengan audio USB, Android, tombol tekan lama (long press), antarmuka menu,
+   dan audio dari USB ke DAC (tahap 3b).
 
 ## Hasil tes perangkat tahap 1
 
