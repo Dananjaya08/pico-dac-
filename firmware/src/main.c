@@ -11,6 +11,7 @@
 #include "i2s_tone.h"
 #include "i2s_tone_config.h"
 #include "oled.h"
+#include "oled_ui.h"
 
 #define INDICATOR_GPIO 15u
 
@@ -45,11 +46,13 @@ int main(void)
     }
 
     (void)oled_init();
+    oled_ui_init();
     buttons_init();
 
     uint32_t iteration = 0;
     uint32_t previous_dma_blocks = 0;
     bool indicator_state = false;
+    bool last_tone_active = false;
     uint64_t next_report_us = time_us_64() + 1000000;
 
     while (true) {
@@ -58,10 +61,16 @@ int main(void)
         if (i2s_started) {
             i2s_tone_poll();
         }
-        oled_flush_step();
 
         const uint64_t now_us = time_us_64();
         buttons_poll(now_us);
+        oled_ui_update(
+            now_us,
+            clock_get_hz(clk_sys) / 1000000u,
+            i2s_started && last_tone_active,
+            buttons_get_mask());
+        oled_flush_step();
+
         if (now_us >= next_report_us) {
             ++iteration;
 
@@ -83,6 +92,7 @@ int main(void)
                 const uint32_t blocks_per_second =
                     stats.dma_blocks - previous_dma_blocks;
                 previous_dma_blocks = stats.dma_blocks;
+                last_tone_active = stats.tone_active;
                 printf(
                     "i2s_rate=%u Hz dma_blocks=%" PRIu32
                     "/s max_irq_us=%" PRIu32 " txstall=%" PRIu32
