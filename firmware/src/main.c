@@ -8,6 +8,7 @@
 #include "tusb.h"
 #include "usb_device.h"
 #include "buttons.h"
+#include "i2s_audio.h"
 #include "i2s_tone.h"
 #include "i2s_tone_config.h"
 #include "oled.h"
@@ -51,7 +52,6 @@ int main(void)
 
     uint32_t iteration = 0;
     uint32_t previous_dma_blocks = 0;
-    uint32_t previous_virtual_underruns = 0;
     uint64_t previous_usb_rx_bytes = 0;
     bool indicator_state = false;
     bool last_tone_active = false;
@@ -106,10 +106,7 @@ int main(void)
                 const i2s_tone_stats_t stats = i2s_tone_take_stats();
                 const uint32_t blocks_per_second =
                     stats.dma_blocks - previous_dma_blocks;
-                const uint32_t virtual_underruns_per_second =
-                    stats.virtual_underruns - previous_virtual_underruns;
                 previous_dma_blocks = stats.dma_blocks;
-                previous_virtual_underruns = stats.virtual_underruns;
                 last_tone_active = stats.tone_active;
                 printf(
                     "i2s_rate=%u Hz dma_blocks=%" PRIu32
@@ -117,8 +114,8 @@ int main(void)
                     " fifo_words=%u tone_active=%u"
                     " ring_fill_min=%" PRIu32
                     " ring_fill_max=%" PRIu32
-                    " virtual_underruns/s=%" PRIu32
-                    " virtual_underruns_total=%" PRIu32 "\r\n",
+                    " underruns=%" PRIu32
+                    " atten_db=%d state=%s\r\n",
                     I2S_TONE_SAMPLE_RATE_HZ,
                     blocks_per_second,
                     stats.max_irq_duration_us,
@@ -127,8 +124,9 @@ int main(void)
                     stats.tone_active ? 1u : 0u,
                     stats.ring_fill_min,
                     stats.ring_fill_max,
-                    virtual_underruns_per_second,
-                    stats.virtual_underruns);
+                    stats.underruns,
+                    OUTPUT_ATTEN_DB,
+                    stats.state == I2S_TONE_STATE_RUN ? "RUN" : "PREFILL");
             }
 
             indicator_state = !indicator_state;
