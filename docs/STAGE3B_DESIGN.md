@@ -1,0 +1,254 @@
+# Desain Tahap 3b: Audio USB (UAC2) ke DAC PCM5102A
+
+**Status:** Dokumen desain Langkah 0 pada cabang `fw/stage3b-usb-audio` (berbasis `main` @ `e359452`). Belum ada kode tahap 3b yang ditulis atau dibuild; seluruh rancangan menunggu konfirmasi pengguna sebelum implementasi.
+
+---
+
+## Ringkasan Keputusan Terkunci
+
+1. **Deskriptor USB, ID USB, dan PID tidak berubah:** tetap UAC2 playback-only adaptive, 2 kanal, PCM24 packed (3 byte/kanal), `44.1/48 kHz`, tanpa endpoint feedback, tanpa feature unit/volume (`firmware/src/usb_descriptors.h:34-91`, `firmware/src/usb_descriptors.c:18-52`, `firmware/tusb_config.h:19-32`).
+   - **Bukti bahwa perubahan `CFG_TUD_AUDIO_FUNC_1_EP_OUT_SW_BUF_SZ` tidak mengubah byte deskriptor:** dalam `firmware/src/usb_descriptors.h:76-86`, makro `UAC2_PLAYBACK_DESCRIPTOR()` hanya memakai `CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX`, `CFG_TUD_AUDIO_FUNC_1_FORMAT_1_N_BYTES_PER_SAMPLE_RX`, `CFG_TUD_AUDIO_FUNC_1_FORMAT_1_RESOLUTION_RX`, dan `CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX` (`288`). Makro `CFG_TUD_AUDIO_FUNC_1_EP_OUT_SW_BUF_SZ` hanya dipakai oleh TinyUSB untuk mengalokasikan buffer FIFO software `ep_out_sw_buf` (`firmware/third_party/tinyusb/src/class/audio/audio_device.h:88-101, 128` dan `audio_device.c:728-731`), tidak pernah masuk ke `configuration_descriptor[]` maupun `device_descriptor`.
+2. **Pengisian buffer DMA tidak bergantung pada loop utama** (karena `oled_flush_step()` memblokir loop utama hingga ~3,5 ms, `oled_flush_max_us=3489` pada `firmware/src/oled.c:332-399` dan laporan `docs/HANDOVER.md:19-21`).
+3. **Sinkronisasi laju adaptif tanpa feedback:** kendali sangat lambat berbasis isi ring buffer yang menyetel divider PIO dengan dithering dua nilai, plus cadangan buang/ulang satu frame pada batas atas/bawah.
+4. **Keselamatan telinga:** atenuasi digital bawaan `-20 dB` melalui satu konstanta `OUTPUT_ATTEN_DB`, fade-in ~50 ms saat `alt=1` dimulai, serta fade-out / isi nol saat `alt=0` atau underrun.
+5. **Satu fungsi konversi tunggal `i2s_pack_frame()`:** mengonversi `(L, R)` dari jalur USB menjadi urutan FIFO PIO `(KANAN dulu, KIRI kedua)` rata kiri 32-bit (`<< 8`). Nada uji hanya berjalan saat boot sampai streaming USB pertama dimulai.
+6. **Jalur realtime bebas alokasi/blocking:** tanpa `malloc`, tanpa `printf`/logging, dan tanpa operasi blocking di ISR USB maupun IRQ DMA. Seluruh cetak UART hanya dari loop utama.
+
+---
+
+## 1. Aliran Data, Ukuran Paket, Buffer, dan Latensi
+
+### 1.1 Aliran data ujung-ke-ujung
+
+```text
+Host USB (UAC2 Isochronous OUT, 1 ms/SOF)
+  │  Paket 24-bit packed LE: L0[2:0], R0[2:0], L1[2:0], R1[2:0], ...
+  ▼
+USB Controller RP2350 -> dcd_rp2040 -> audiod_xfer_isr() -> audiod_rx_xfer_isr()
+  │  [Konteks: USB ISR] audio_device.c:466-490, 1495-1527
+  │  Menyalin ke ep_out_ff, menjadwalkan RX berikutnya, memanggil tud_audio_rx_done_isr()
+  ▼
+tud_audio_rx_done_isr() [Konteks: USB ISR]
+  │  Membaca paket via tud_audio_n_read(), unpack PCM24 LE -> int32_t (L, R),
+  │  menulis ke SPSC Frame Ring Buffer (kapasitas 1024 frame)
+  ▼
+SPSC Frame Ring Buffer (SRAM statis: 1024 frame x 8 B = 8192 B)
+  │  Target isi: 384 frame (~8,0 ms @ 48 kHz; ~8,71 ms @ 44,1 kHz)
+  ▼
+dma_irq_handler() [Konteks: DMA_IRQ_0, tiap 1 blok = 48 frame]
+  │  1. Membaca 48 frame (atau <48 bila underrun/ulang/buang 1 frame)
+  │  2. Menerapkan OUTPUT_ATTEN_DB (-20 dB) + amplop fade-in/fade-out
+  │  3. Memanggil i2s_pack_frame(L, R, dst) -> dst[0]=R<<8, dst[1]=L<<8
+  │  4. Menyetel ulang DMA ping-pong & memperbarui dither divider PIO
+  ▼
+DMA Ping-Pong (2 x 48 frame = 2 x 96 kata 32-bit = 2 x 384 B)
+  ▼
+PIO0 SM TX FIFO (join TX 8 kata = 4 frame stereo) -> i2s_tone.pio -> PCM5102A
+```
+
+### 1.2 Ukuran paket dan periode DMA
+
+- **48 kHz (`48.000` frame/s):**
+  - Per frame USB Full-Speed (1 ms): tepat `48` frame.
+  - Ukuran paket: `48 frame × 2 kanal × 3 byte = 288 byte/ms` (sesuai `CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX = 288` di `firmware/tusb_config.h:31`).
+  - Buffer DMA `48` frame (`96` kata, `384` byte di `firmware/src/i2s_tone_config.h:11-14`) tepat `48 / 48000 = 1,000 ms` per blok.
+- **44,1 kHz (`44.100` frame/s):**
+  - Rata-rata `44,1` frame/ms. Karena tiap paket berisi jumlah frame bulat, dalam siklus `10 ms` host mengirim `9` paket berisi `44` frame (`44 × 6 = 264 byte`) dan `1` paket berisi `45` frame (`45 × 6 = 270 byte`).
+  - Verifikasi: `(9 × 44 + 1 × 45) = 441 frame / 10 ms = 44.100 frame/s`; `(9 × 264 + 1 × 270) = 2646 byte / 10 ms`.
+  - Buffer DMA `48` frame berdurasi `48 / 44100 = 1,0884 ms` per blok (~918,75 blok/s). Pemakaian ukuran blok DMA tetap `48` frame menghindari rekonfigurasi ukuran transfer DMA saat ganti rate dan tetap berada di bawah ~1,1 ms.
+
+### 1.3 Perhitungan latensi total
+
+| Komponen | @ 48 kHz | @ 44,1 kHz |
+|---|---:|---:|
+| Target isi SPSC Ring Buffer (`384` frame) | `8,00 ms` | `8,71 ms` |
+| DMA ping-pong (`1` blok aktif + `1` blok siap, `48`–`96` frame) | `1,00`–`2,00 ms` | `1,09`–`2,18 ms` |
+| PIO TX FIFO (`8` kata = `4` frame stereo, `i2s_tone.c:84,101`) | `0,083 ms` | `0,091 ms` |
+| **Total latensi nominal** | **~9,1–10,1 ms** | **~9,9–11,0 ms** |
+
+---
+
+## 2. Evaluasi & Rekomendasi Arsitektur (Opsi A / B / C)
+
+### 2.1 Analisis keamanan konkurensi TinyUSB FIFO (`ep_out_ff`) dan jalur ISR
+
+Dari pembacaan sumber TinyUSB 0.21.0:
+- `usbd.c:1460-1464`: pada `DCD_EVENT_XFER_COMPLETE`, jika `driver->xfer_isr != NULL`, `dcd_event_handler()` memanggil `driver->xfer_isr(...)` **langsung dalam konteks ISR USB** (bukan ditunda ke `tud_task()`).
+- `audio_device.c:1495-1527`: `audiod_xfer_isr()` memanggil `audiod_rx_xfer_isr()` saat `ep_out` selesai menerima paket.
+- `audio_device.c:471, 474, 487`: `audiod_rx_xfer_isr()` menyalin `audio->lin_buf_out` ke `audio->ep_out_ff` lewat `tu_fifo_write_n()`, menjadwalkan `usbd_edpt_xfer()` berikutnya, lalu memanggil `tud_audio_rx_done_isr()`.
+- `firmware/tusb_config.h:5`: `CFG_TUSB_OS == OPT_OS_NONE`, sehingga `OSAL_MUTEX_REQUIRED == 0` (`tusb_fifo.h:41-42`) dan `ff_lock()`/`ff_unlock()` menjadi no-op.
+- `audio_device.c:730`: `ep_out_ff` dikonfigurasi dengan `overwritable = true`. Di `tusb_fifo.c:538-575, 621-624`, saat mode `overwritable` mengalami overflow/double-overflow, `tu_fifo_write_n_access_mode()` menggeser `wr_idx` relatif terhadap `rd_idx` dan `tu_fifo_peek_n_access_mode()` memodifikasi `rd_idx` saat `ovf_count > depth`. Selain itu, `CFG_TUD_AUDIO_FUNC_1_EP_OUT_SW_BUF_SZ` saat ini hanya `288` byte (1 paket).
+- **Kesimpulan konkurensi:**
+  - Membaca `ep_out_ff` dari **ISR lain** (`DMA_IRQ_0`) saat `ep_out_ff` berukuran kecil atau mode `overwritable` berisiko memicu kondisi balap pada kasus overflow serta mencampur konversi format langsung dengan manajemen FIFO TinyUSB.
+  - Sebaliknya, jika `tud_audio_rx_done_isr()` (berjalan di **USB ISR**) segera menguras paket yang baru masuk melalui `tud_audio_n_read()` (`audio_device.c:448-451`) — pada saat itulah `ep_out_ff` baru saja diisi oleh USB ISR yang sama dan tidak ada pembaca lain — lalu mendorong frame ke **SPSC Ring Buffer milik sendiri** (non-overwritable), maka:
+    1. `ep_out_ff` selalu kosong kembali sebelum paket SOF berikutnya tiba (bahkan dengan `EP_OUT_SW_BUF_SZ = 288`).
+    2. Produser SPSC **hanya** USB ISR (`wr_idx` hanya ditulis USB ISR) dan konsumen SPSC **hanya** `DMA_IRQ_0` (`rd_idx` hanya ditulis `DMA_IRQ_0`).
+    3. Pada satu core (Cortex-M33), meskipun USB ISR dan `DMA_IRQ_0` saling preempt, akses terpisah pada `wr_idx` dan `rd_idx` (`uint32_t` ter-align + `__dmb()`) bersifat lock-free dan bebas race condition.
+
+### 2.2 Perbandingan opsi arsitektur
+
+| Opsi | Deskripsi | Keunggulan | Risiko / Kelemahan | Waktu terburuk (Cortex-M33 @ 150 MHz) |
+|---|---|---|---|---|
+| **(A) Unpack di USB ISR -> SPSC -> Konversi/Atenuasi/Pack di IRQ DMA** | USB ISR menguras `tud_audio_n_read()` ke SPSC 1024 frame; `DMA_IRQ_0` mengonversi, mengatenuasi, mem-pack `(R, L)`, dan mengisi buffer ping-pong. | Kebal total terhadap blokade loop utama (`oled_flush_max_us=3489` µs); latensi rendah (~10 ms); satu core; tanpa kompleksitas sinkronisasi antar-core. | Menambah kerja di `DMA_IRQ_0` dan USB ISR; perlu menjaga durasi kedua ISR tetap singkat. | USB ISR: ~48 frame × ~15 siklus ≈ **~4,8 µs**. DMA IRQ: ~48 frame × ~25 siklus ≈ **~8,0 µs** per 1 ms (< 0,8% CPU; bandingkan `max_irq_us=1` saat ini). |
+| **(B) Core 1 khusus audio** | Core 1 memproses USB->I2S atau DSP. | Membebaskan Core 0 sepenuhnya. | Overkill untuk beban < 1,5% CPU; menambah sinkronisasi antar-core dan pertimbangan flash/XIP lock sebelum DSP ada. | Sama (~13 µs/ms), ditambah overhead spinlock/FIFO antar-core. |
+| **(C) Antrean dalam yang diisi loop utama** | `tud_task()` / loop utama membaca `tud_audio_read()` dan mengisi antrean untuk DMA. | Tidak menambah kode di USB ISR. | **Berisiko gagal/underrun:** `oled_flush_step()` memblokir loop utama ~3,5 ms (`oled_flush_max_us=3489`), sedangkan `ep_out_ff` hanya 1 ms (`288` B), sehingga `ep_out_ff` akan overflow dan loop utama telat mengisi saat jeda OLED. | Blokade loop utama **3.489 µs** > periode 1 ms paket USB. |
+
+**Rekomendasi:** **Opsi (A)** — kombinasi **USB ISR (`tud_audio_rx_done_isr`) -> SPSC Ring Buffer -> `DMA_IRQ_0` (`i2s_pack_frame` + atenuasi/fade)**.
+
+---
+
+## 3. Desain SPSC Ring Buffer dan Perhitungan Isi Buffer
+
+- **Struktur data:**
+  - Elemen frame: `typedef struct { int32_t left; int32_t right; } audio_frame_t;` (`8` byte/frame; sampel 24-bit signed disimpan sign-extended di `int32_t`).
+  - Kapasitas: `AUDIO_RING_CAPACITY = 1024u` frame (pangkat dua; total SRAM `1024 × 8 = 8192` byte = `8 KiB` dari `520 KB` SRAM RP2350).
+  - Indeks: `volatile uint32_t wr_idx` (monoton, hanya ditulis produser/USB ISR) dan `volatile uint32_t rd_idx` (monoton, hanya ditulis konsumen/`DMA_IRQ_0`). Akses array memakai `idx & (AUDIO_RING_CAPACITY - 1u)`.
+  - `fill = wr_idx - rd_idx` (aritmetika unsigned 32-bit aman terhadap wrap).
+  - Barrier memori: `__dmb()` setelah menulis elemen sebelum `wr_idx = next_wr`, dan `__dmb()` setelah membaca `wr_idx` sebelum membaca elemen.
+- **Konstanta ambang dan perilaku:**
+  - `RING_TARGET_FRAMES = 384u` (~8,0 ms @ 48 kHz; ~8,71 ms @ 44,1 kHz).
+  - `RING_START_THRESHOLD = 384u` (saat `alt=1` mulai, DMA tetap mengirim nol sampai isi mencapai 384 frame, lalu memulai fade-in ~50 ms).
+  - `RING_LOW_SLIP_THRESHOLD = 96u` (~2,0 ms): jika kendali laju tidak cukup dan isi turun di bawah 96 frame, cadangan mengulang 1 frame terakhir dalam blok tersebut untuk memberi ruang +1 frame (dihitung di `rate_slip_repeats`).
+  - `RING_HIGH_SLIP_THRESHOLD = 768u` (~16,0 ms): jika isi melewati 768 frame, cadangan membuang 1 frame untuk menurunkan isi -1 frame (dihitung di `rate_slip_drops`).
+  - **Underrun (`fill < 48` saat streaming aktif):** sisa frame yang kurang diisi `0` (atau fade-out cepat ke nol), penghitung `underruns++`, dan status kembali ke fase pre-fill/fade-in saat data pulih agar tidak berbunyi klik.
+  - **Overrun (`(wr_idx - rd_idx) + pkt_frames > 1024`):** frame berlebih dari paket baru dibuang (tidak menimpa data yang belum dibaca), penghitung `overruns++`.
+  - **Validasi panjang paket USB:** `n_bytes_received` harus kelipatan `6` byte dan `<= 288` byte. Jika bukan kelipatan `6` (atau `> 288`), penghitung `usb_unexpected_pkt_sizes++` dinaikkan; hanya kelipatan `6` yang utuh yang diproses (sisa byte diabaikan).
+
+---
+
+## 4. Algoritma Kendali Laju (Sink Adaptif) & Divider PIO
+
+### 4.1 Perhitungan divider PIO (`clk_sys = 150.000.000 Hz`, `SM_clk = 2 × BCK = 128 × Fs`)
+
+Rumus dasar: `div_q8 = (clk_sys * 256) / (128 * Fs) = (clk_sys * 2) / Fs`.
+
+1. **48.000 Hz (`i2s_tone_config.h:6-29`):**
+   - `SM_clk = 128 × 48.000 = 6.144.000 Hz`.
+   - `div = 150.000.000 / 6.144.000 = 24,4140625`.
+   - Dalam format 16.8 (`× 256`): tepat **`6250`** (`div_int = 24`, `div_frac8 = 106`; galat `0 ppm`).
+   - Resolusi 1 langkah `1/256`: `1 / 6250 = 160,0 ppm`.
+2. **44.100 Hz:**
+   - `SM_clk = 128 × 44.100 = 5.644.800 Hz`.
+   - `div = 150.000.000 / 5.644.800 = 26,5731292517...`
+   - Dalam format 16.8 (`× 256`): **`6802,721088...`**
+   - Pembulatan terdekat tanpa dithering: `6803` (`div_int = 26`, `div_frac8 = 147`, yaitu `26,57421875`), menghasilkan `Fs = 44.098,19 Hz` -> **galat pembulatan `-41,0 ppm`** (`-0,2789 / 6802,72`).
+   - Nilai tetangga bawah `6802` (`26 + 146/256`): `Fs = 44.104,68 Hz` (`+106,0 ppm`).
+   - Resolusi 1 langkah `1/256`: `1 / 6803 = 147,0 ppm`.
+   - Dengan dithering 1-LSB di antara `6802` dan `6803` (fraksi sub-LSB `0,7211`), galat rata-rata pembulatan terkoreksi menjadi `< 1 ppm`.
+
+### 4.2 Kendali sangat lambat, dithering, dan perubahan glitch-free
+
+- **Konstanta kendali (diperbarui per blok DMA ~1 ms):**
+  - `RATE_TRIM_MAX_PPM = 200` (batas koreksi `±200 ppm` terhadap divider nominal).
+  - `error_frames = (int32_t)ring_fill - (int32_t)RING_TARGET_FRAMES`.
+  - Kendali proporsional + integral sangat lambat (misal filter rata-rata `error_frames` dengan konstanta waktu `τ ≈ 4–8 s`, `Kp` dan `Ki` kecil sehingga perubahan 10 frame hanya menggeser beberapa ppm dalam hitungan detik; nilai awal untuk disetel di perangkat: `~1–2 ppm` per frame deviasi melalui EMA `err_filt`, diklem ke `[-200, +200] ppm`).
+  - Catatan tanda: jika `ring_fill > TARGET` (buffer terlalu penuh, I2S sedikit lebih lambat dari host), I2S harus **dipercepat** (`Fs` naik -> divider **diturunkan**); jika `ring_fill < TARGET`, I2S **diperlambat** (divider **dinaikkan**).
+- **Dithering dua nilai per blok DMA (sigma-delta orde-1 dalam Q16 sub-LSB):**
+  - Target divider `div_q24 = nominal_div_q24 - trim_q24` (di mana `256 << 16 = 1` langkah `1/256`).
+  - Setiap 1 ms di `DMA_IRQ_0`: `dither_accum += (div_q24 & 0xFFFFu);` pilih `div_q8 = (div_q24 >> 16) + (dither_accum >> 16); dither_accum &= 0xFFFFu;`.
+- **Perubahan divider tanpa glitch saat berjalan:**
+  - Di RP2350 SDK, `pio_sm_set_clkdiv_int_frac8(pio, sm, div_int, div_frac8)` hanya menulis register `pio->sm[sm].clkdiv` dalam satu penulisan 32-bit (`hardware/pio.h:1856-1865`).
+  - **Jangan** memanggil `pio_sm_clkdiv_restart()` saat streaming berjalan, karena me-reset fase accumulator pecahan dapat memendekkan/memperpanjang pulsa BCK yang sedang berlangsung. Dengan menulis `clkdiv` saja dan mengubah `div` hanya ±1 LSB oleh dithering, transisi BCK/LRCK tetap kontinu.
+- **Perubahan rate oleh host (`SET_CUR` 44100/48000):**
+  - `audio_clock_set_request()` (`usb_device.c:71-104`) menyimpan `current_sample_rate` dan memberi tahu modul audio untuk mengganti basis divider nominal (`6250 << 16` vs `6802.7211 << 16`), me-reset `dither_accum` serta `err_filt`, dan mengosongkan ring buffer dengan fade-out singkat bila sedang aktif.
+
+---
+
+## 5. Keselamatan Telinga & Fungsi Konversi Tunggal
+
+- **Konstanta tunggal:** `#define OUTPUT_ATTEN_DB (-20)` -> rasio linear `10^(-20/20) = 0,1`.
+  - Dalam integer Q16: `ATTEN_Q16 = 6554u` (`6554 / 65536 = 0,100006`, galat `< 0,001 dB`).
+- **Fade-in (~50 ms) dan fade-out:**
+  - `fade_q15` bergerak dari `0` ke `32768` (`1.0` dalam Q15). Untuk ~50 ms pada 48 kHz (`2400` frame), langkah `+14` per frame mencapai `32768` dalam `2341` frame (`48,8 ms`; pada 44,1 kHz `53,1 ms`).
+  - Saat `alt=0` atau underrun, output diturunkan/diisi nol (`0`) dan `fade_q15` di-reset ke `0` untuk mencegah letupan.
+- **Perhitungan tanpa overflow/clipping (`int32_t` PCM24 -> kata 32-bit rata kiri):**
+  - Sampel masukan 24-bit signed memiliki rentang `[-8.388.608, +8.388.607]` (`-2^23` s/d `2^23 - 1`).
+  - Perkalian memakai `int64_t`: `scaled = (sample * (int64_t)ATTEN_Q16 * (int64_t)fade_q15) >> 31;`
+  - Nilai maksimum mutlak `8.388.608 × 0,1 × 1,0 = 838.861`, jauh di dalam rentang `[-8.388.608, +8.388.607]`, sehingga mustahil overflow/clipping.
+- **Fungsi tunggal `i2s_pack_frame(int32_t left, int32_t right, uint32_t *dst)`:**
+  - `dst[0] = (uint32_t)right << 8;` (kata FIFO pertama -> `LRCLK=1`, kanal **KANAN**, sesuai `firmware/src/i2s_tone.pio:11-22` dan `docs/KNOWLEDGE.md:60-63`).
+  - `dst[1] = (uint32_t)left << 8;` (kata FIFO kedua -> `LRCLK=0`, kanal **KIRI**).
+- **Nada uji saat boot:** aktif saat boot (sama seperti tahap 3a) dan dimatikan secara permanen ketika host pertama kali memilih `alt=1` untuk streaming USB.
+
+---
+
+## 6. Siklus Hidup Streaming & Penanganan DMA/PIO
+
+| Peristiwa | Sumber Callback / Konteks | Tindakan pada Ring Buffer, DMA, dan PIO |
+|---|---|---|
+| **Boot** | `main()` | PIO0 + DMA ping-pong mulai berjalan mengeluarkan senyap 200 ms lalu nada uji boot (48 kHz). |
+| **`alt = 1` (mulai)** | `tud_audio_set_itf_cb()` (`usb_device.c:139-154`) | Matikan nada uji boot; kosongkan SPSC ring buffer (`rd_idx = wr_idx`); set divider nominal sesuai `current_sample_rate`; masuk fase `PREFILL` (DMA tetap kirim nol sampai `fill >= 384` frame, lalu fade-in 50 ms). |
+| **`alt = 0` (berhenti)** | `tud_audio_set_itf_cb()` / `tud_audio_set_itf_close_ep_cb()` (`usb_device.c:156-163`) | Hentikan penerimaan ke ring buffer; DMA tetap berjalan mengeluarkan nol (`0`) secara kontinu (menjaga BCK/LRCK/PCM5102A tetap sinkron dan mencegah `TXSTALL` / klik). |
+| **`SET_CUR` rate (`44100`/`48000`)** | `audio_clock_set_request()` (`usb_device.c:71-104`) | Perbarui `current_sample_rate`; reset `err_filt` dan `dither_accum`; terapkan divider nominal baru (`6250` atau `6802.7211` dalam Q24) lewat `pio_sm_set_clkdiv_int_frac8()`; jika sedang streaming, bersihkan ring buffer dan masuk `PREFILL`. |
+| **`unmount` / `suspend`** | `tud_umount_cb()`, `tud_suspend_cb()` (`usb_device.c:170-178`) | Perlakukan seperti `alt=0`: transisi ke senyap nol, kosongkan ring buffer, reset state `PREFILL`. DMA & PIO tetap mengirim nol (atau siap saat `resume` / `mount`). |
+| **`resume`** | `tud_resume_cb()` (`usb_device.c:180-183`) | Tetap di mode senyap sampai host mengirim `alt=1` dan paket audio masuk. |
+
+---
+
+## 7. Telemetri UART Per Detik (Hanya dari Loop Utama)
+
+Dicetak setiap 1 detik dari `main.c` setelah pembacaan snapshot atomik (seperti pola `i2s_tone_take_stats()` di `i2s_tone.c:169-182`):
+- `usb_rx_bytes/s`: total byte paket audio USB yang diterima dalam 1 detik terakhir.
+- `ring_fill_min` dan `ring_fill_max` (frame): nilai minimum dan maksimum `fill` yang teramati oleh `DMA_IRQ_0` dalam jendela 1 detik (di-reset tiap detik saat pembacaan).
+- `underruns`: penghitung kumulatif kejadian underrun di `DMA_IRQ_0`.
+- `overruns`: penghitung kumulatif kejadian overrun di `tud_audio_rx_done_isr()`.
+- `rate_trim_ppm`: nilai trim kendali laju aktif saat ini (bertanda, dalam `[-200, +200]` ppm).
+- `usb_unexpected_pkt_sizes`: penghitung kumulatif paket dengan ukuran bukan kelipatan 6 byte atau `> 288` byte.
+- `rate`: sample rate aktif (`44100` atau `48000` Hz).
+- `atten_db`: nilai atenuasi aktif (`-20` dB, dari `OUTPUT_ATTEN_DB`).
+- Metrik yang sudah ada tetap dipertahankan: `dma_blocks/s`, `max_irq_us`, `txstall`, `fifo_words`, dan `oled_flush_max_us`.
+
+---
+
+## 8. Rencana Commit Kecil & Rencana Pengujian
+
+### 8.1 Rencana commit bertahap (tiap commit dapat dibuild bersih)
+
+1. **Commit 1 — `feat(audio): add lock-free SPSC frame ring buffer and i2s_pack_frame`:** modul ring buffer statis `1024` frame, fungsi tunggal `i2s_pack_frame()`, konstanta `OUTPUT_ATTEN_DB = -20`, serta fade-in/out Q15.
+2. **Commit 2 — `feat(usb): drain UAC2 OUT packets in tud_audio_rx_done_isr and track lifecycle`:** sambungkan `tud_audio_rx_done_isr()`, `alt=0/1`, `SET_CUR` rate, `unmount/suspend/resume`, dan statistik `usb_rx_bytes/s` + `usb_unexpected_pkt_sizes`.
+3. **Commit 3 — `feat(i2s): stream ring buffer in DMA IRQ with 44.1/48 kHz dithered rate control`:** integrasikan konsumsi ring buffer di `DMA_IRQ_0`, peralihan dari nada uji boot ke stream USB, divider 44,1/48 kHz dengan dithering glitch-free, serta kendali laju lambat.
+4. **Commit 4 — `feat(telemetry): print stage 3b streaming stats and update OLED status`:** cetak seluruh metrik tahap 3b per detik di UART (hanya loop utama) dan tampilkan rate aktif / status streaming di layar uji OLED.
+5. **Commit 5 — `docs: record stage 3b build and test checklist`:** pembaruan `firmware/README.md`, `docs/PROGRESS.md`, `docs/HANDOVER.md`, dan `docs/KNOWLEDGE.md` setelah build lulus.
+
+### 8.2 Rencana pengujian perangkat
+
+> **PERINGATAN KESELAMATAN TELINGA:** Sebelum memutar audio apa pun, **atur volume Windows ke level sangat rendah (misal 2–5%)** dan **JANGAN memakai IEM/earphone di telinga sebelum pengujian volume awal melalui speaker/line-level aman**. Meskipun firmware menerapkan atenuasi digital `-20 dB`, level keluaran modul PCM5102A belum pernah diukur dengan alat.
+
+- **(a) Nada uji dari Windows:** putar sinus 1 kHz / 2 kHz pada `48 kHz`, lalu ganti ke `44,1 kHz`; verifikasi kanal kiri/kanan benar dan nada terdengar bersih.
+- **(b) Musik 30 menit:** dengarkan dengan telinga dan simpan log UART 30 menit; pastikan `txstall=0`, `underruns=0`, `overruns=0`, dan `ring_fill_min/max` stabil di sekitar target `384` frame.
+- **(c) Ganti rate saat memutar:** ubah format Windows antara `48 kHz` dan `44,1 kHz` saat audio berjalan; pastikan tidak ada crash, stall, atau letupan keras.
+- **(d) Mulai/berhenti 20 kali:** play/pause/seek 20 kali berturut-turut; periksa transisi `alt=1`/`alt=0` dan fade-in/out tanpa bunyi letupan (*pop/click*).
+- **(e) Regresi fitur lain saat streaming:** uji echo CDC, tampilan OLED, dan penekanan 4 tombol (`UP/DOWN/OK/BACK`) bersamaan dengan audio USB mengalir; pantau `oled_flush_max_us` dan pastikan `underruns=0`.
+- **(f) USB suspend/resume:** lakukan sleep/suspend dan bangun kembali host USB; pastikan perangkat kembali siap memutar tanpa reset manual.
+
+---
+
+## 9. Pemisahan Fakta, Hitungan, Asumsi Desain, dan Klaim Tidak Terverifikasi
+
+### Fakta (terverifikasi dari berkas repositori)
+- Profil USB saat ini: PCM24 packed (3 byte/sampel), 2 kanal RX, `EP_OUT_SZ_MAX = 288`, `EP_OUT_SW_BUF_SZ = 288`, tanpa EP IN dan tanpa feedback (`firmware/tusb_config.h:22-32`); deskriptor endpoint tidak memakai `EP_OUT_SW_BUF_SZ` (`firmware/src/usb_descriptors.h:82-86`).
+- Rate yang diterima `audio_clock_set_request()` hanya `44100` dan `48000` (`firmware/src/usb_device.c:10-13, 96-103`).
+- `usb_audio_discard_task()` saat ini membuang data audio USB di loop utama (`firmware/src/usb_device.c:207-212`, `firmware/src/main.c:60`).
+- TinyUSB `audiod_xfer_isr()` memanggil `audiod_rx_xfer_isr()` dan `tud_audio_rx_done_isr()` dari konteks USB ISR (`usbd.c:1460-1464`, `audio_device.c:466-489, 1495-1527`), dengan `ep_out_ff` diset `overwritable=true` (`audio_device.c:730`) dan tanpa mutex karena `OPT_OS_NONE` (`tusb_config.h:5`, `tusb_fifo.h:41-42`).
+- Program PIO `i2s_tone.pio:8-22` mengirim kata FIFO pertama dengan `LRCLK=1` (kanan); `i2s_tone.c:63-147` menjalankan DMA ping-pong `2 × 48` frame pada `clk_sys = 150 MHz`, divider `24 + 106/256` untuk `48 kHz` (`i2s_tone_config.h:6-14`).
+- `pio_sm_set_clkdiv_int_frac8()` menulis `pio->sm[sm].clkdiv` langsung dalam satu store 32-bit (`hardware/pio.h:1856-1865`).
+- `oled_flush_step()` (`firmware/src/oled.c:332-399`) memblokir loop utama hingga `3489 µs` per halaman 128 byte menurut laporan pengguna (`docs/HANDOVER.md:19-21`).
+
+### Hitungan
+- `48 kHz`: `48 frame/ms × 6 B = 288 B/ms`; `div_q8 = 6250` (`0 ppm` galat, `160 ppm/langkah`).
+- `44,1 kHz`: `9 × 44 + 1 × 45 = 441 frame / 10 ms` (`264/270 B`); `150e6 / 5,6448e6 = 26,573129...`; `div_q8` terdekat `6803` memberi `-41,0 ppm`, dikoreksi menjadi `< 1 ppm` lewat dithering `6802`/`6803` (`147 ppm/langkah`).
+- Latensi nominal: `~9,1–10,1 ms` (`48 kHz`) dan `~9,9–11,0 ms` (`44,1 kHz`).
+- Atenuasi `-20 dB` (`ATTEN_Q16 = 6554`) menghasilkan puncak maks `838.861` (tidak mungkin overflow 24-bit).
+- Estimasi CPU ISR gabungan (`~4,8 µs` USB ISR + `~8,0 µs` DMA IRQ per 1 ms < `1,5%` CPU @ 150 MHz).
+
+### Asumsi desain
+- USB host mengirim paket isochronous setiap 1 ms dengan jitter yang dapat ditampung oleh headroom target `384` frame (~8 ms) dan kapasitas total `1024` frame (~21 ms).
+- Penggantian nilai `SMx_CLKDIV` dengan dithering ±1 LSB saat berjalan tidak mengganggu PLL internal PCM5102A.
+- Konstanta waktu kendali laju beberapa detik (`±200 ppm` maks) cukup untuk mengompensasi selisih clock kristal PC vs RP2350 tanpa modulasi nada yang terdengar.
+
+### Klaim yang TIDAK dapat diverifikasi saat ini
+- Perilaku nyata host Windows/Linux/Android (pola paket `44/45` frame, perilaku `SET_CUR` saat streaming, dan perilaku `suspend/resume`).
+- Stabilitas PLL PCM5102A terhadap dithering divider PIO saat streaming musik nyata dan perubahan rate tanpa menghentikan clock.
+- Jitter BCK/LRCK aktual, kualitas audio/noise floor, dan level tegangan keluaran (tidak ada logic analyzer atau osiloskop).
+- Penyetelan akhir konstanta `Kp`/`Ki` kendali laju (baru dapat disetel melalui uji jangka panjang di perangkat).
+- Kompatibilitas Android OTG.
