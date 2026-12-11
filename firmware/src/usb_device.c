@@ -3,6 +3,7 @@
 
 #include "audio_ring.h"
 #include "hardware/sync.h"
+#include "pico/time.h"
 #include "tusb.h"
 #include "usb_descriptors.h"
 #include "usb_device.h"
@@ -16,6 +17,32 @@ static volatile uint64_t usb_rx_bytes_total;
 static volatile uint64_t usb_frames_total;
 static volatile uint32_t usb_unexpected_pkt_sizes;
 static volatile uint32_t usb_overruns;
+static volatile uint32_t usb_gap_max_us;
+static volatile uint32_t usb_gaps_over_2ms;
+static volatile uint16_t usb_last_unexpected_size;
+static volatile uint32_t usb_unexpected_by_size[USB_UNEXPECTED_SIZE_BIN_COUNT];
+static uint32_t usb_last_rx_callback_us;
+static bool usb_have_previous_rx_callback;
+
+static void record_unexpected_packet_size(uint16_t size)
+{
+    ++usb_unexpected_pkt_sizes;
+    usb_last_unexpected_size = size;
+
+    uint bin;
+    if (size < 48u) {
+        bin = 0u;
+    } else if (size == 48u) {
+        bin = 1u;
+    } else if (size < 288u) {
+        bin = 2u;
+    } else if (size == 288u) {
+        bin = 3u;
+    } else {
+        bin = 4u;
+    }
+    ++usb_unexpected_by_size[bin];
+}
 
 static int32_t decode_pcm24_le(const uint8_t *sample)
 {
@@ -171,23 +198,40 @@ bool tud_audio_rx_done_isr(
     (void)rhport;
     (void)ep_out;
 
+    const uint32_t callback_time_us = time_us_32();
+    if (usb_have_previous_rx_callback) {
+        const uint32_t gap_us = callback_time_us - usb_last_rx_callback_us;
+        if (gap_us > usb_gap_max_us) {
+            usb_gap_max_us = gap_us;
+        }
+        if (gap_us > 2000u) {
+            ++usb_gaps_over_2ms;
+        }
+    }
+    usb_last_rx_callback_us = callback_time_us;
+    usb_have_previous_rx_callback = true;
+
     if (func_id >= CFG_TUD_AUDIO) {
         ++usb_unexpected_pkt_sizes;
         return true;
     }
 
     usb_rx_bytes_total += n_bytes_received;
+    const bool packet_size_unexpected =
+        (n_bytes_received % AUDIO_FRAME_BYTES) != 0u ||
+        n_bytes_received > sizeof(audio_rx_packet);
+    if (packet_size_unexpected) {
+        record_unexpected_packet_size(n_bytes_received);
+    }
     if (n_bytes_received > sizeof(audio_rx_packet)) {
-        ++usb_unexpected_pkt_sizes;
         (void)tud_audio_n_clear_ep_out_ff(func_id);
         return true;
     }
 
     const uint16_t bytes_read =
         tud_audio_n_read(func_id, audio_rx_packet, n_bytes_received);
-    if (bytes_read != n_bytes_received ||
-        (n_bytes_received % AUDIO_FRAME_BYTES) != 0u) {
-        ++usb_unexpected_pkt_sizes;
+    if (bytes_read != n_bytes_received && !packet_size_unexpected) {
+        record_unexpected_packet_size(n_bytes_received);
     }
 
     const uint16_t complete_bytes =
@@ -291,12 +335,21 @@ bool usb_audio_stream_active(void)
 usb_audio_stats_t usb_audio_take_stats(void)
 {
     const uint32_t interrupt_state = save_and_disable_interrupts();
-    const usb_audio_stats_t stats = {
+    usb_audio_stats_t stats = {
         .rx_bytes_total = usb_rx_bytes_total,
         .frames_total = usb_frames_total,
         .unexpected_pkt_sizes = usb_unexpected_pkt_sizes,
         .overruns = usb_overruns,
+        .gap_max_us = usb_gap_max_us,
+        .gaps_over_2ms = usb_gaps_over_2ms,
+        .last_unexpected_size = usb_last_unexpected_size,
     };
+    for (uint bin = 0; bin < USB_UNEXPECTED_SIZE_BIN_COUNT; ++bin) {
+        stats.unexpected_by_size[bin] = usb_unexpected_by_size[bin];
+        usb_unexpected_by_size[bin] = 0u;
+    }
+    usb_gap_max_us = 0u;
+    usb_gaps_over_2ms = 0u;
     restore_interrupts(interrupt_state);
     return stats;
 }

@@ -96,11 +96,27 @@ int main(void)
                 "usb_rx_bytes/s=%llu"
                 " usb_frames_total=%llu"
                 " usb_unexpected_pkt_sizes=%" PRIu32
-                " overruns=%" PRIu32 "\r\n",
+                " overruns=%" PRIu32
+                " usb_gap_max_us=%" PRIu32
+                " usb_gaps_over_2ms=%" PRIu32
+                " usb_last_unexpected_size=%u"
+                " usb_unexpected_by_size=<48:%" PRIu32
+                ",48:%" PRIu32
+                ",49-287:%" PRIu32
+                ",288:%" PRIu32
+                ",>288:%" PRIu32 ">\r\n",
                 (unsigned long long)usb_rx_bytes_per_second,
                 (unsigned long long)usb_stats.frames_total,
                 usb_stats.unexpected_pkt_sizes,
-                usb_stats.overruns);
+                usb_stats.overruns,
+                usb_stats.gap_max_us,
+                usb_stats.gaps_over_2ms,
+                (unsigned)usb_stats.last_unexpected_size,
+                usb_stats.unexpected_by_size[0],
+                usb_stats.unexpected_by_size[1],
+                usb_stats.unexpected_by_size[2],
+                usb_stats.unexpected_by_size[3],
+                usb_stats.unexpected_by_size[4]);
 
             if (i2s_started) {
                 const i2s_tone_stats_t stats = i2s_tone_take_stats();

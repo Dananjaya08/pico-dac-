@@ -213,6 +213,10 @@ Dicetak setiap 1 detik dari `main.c` setelah pembacaan snapshot atomik (seperti 
 - `virtual_underruns/s` dan `virtual_underruns_total`: jumlah blok DMA aktif per detik dan total ketika ring berisi kurang dari 48 frame; ini khusus pengukuran sementara commit 2, bukan underrun audio keluaran.
 - `slips`, `slip_repeats`, `slip_drops`: total koreksi ambang ring serta jumlah pengulangan/pembuangan frame; setiap kejadian dihitung.
 - `usb_unexpected_pkt_sizes`: penghitung kumulatif paket dengan ukuran bukan kelipatan 6 byte atau `> 288` byte.
+- `usb_gap_max_us`: jarak callback `tud_audio_rx_done_isr()` terpanjang dalam jendela statistik sekitar 1 detik; pengukuran memakai selisih wrapping-safe `time_us_32()`.
+- `usb_gaps_over_2ms`: jumlah jarak callback lebih dari 2000 us dalam jendela statistik tersebut.
+- `usb_last_unexpected_size`: ukuran byte callback terakhir yang diklasifikasikan sebagai ukuran anomali (atau panjang callback yang gagal dibaca penuh).
+- `usb_unexpected_by_size`: jumlah anomali per jendela statistik pada bin `<48`, `48`, `49-287`, `288`, dan `>288` byte. Nilai ini menghitung ukuran yang anomali menurut pemeriksaan ukuran/framing, bukan histogram semua paket normal; `func_id` yang tidak valid hanya menaikkan total unexpected.
 - `rate`: sample rate aktif (`44100` atau `48000` Hz).
 - `atten_db`: nilai atenuasi aktif (`-20` dB, dari `OUTPUT_ATTEN_DB`).
 - `state`: status konsumen/ring (misalnya `PREFILL`, `STREAMING`, `SILENCE`).
@@ -265,6 +269,7 @@ Commit 3 memakai fixed divider tanpa trim; trim hanya direncanakan untuk commit 
 - Program PIO `i2s_tone.pio:8-22` mengirim kata FIFO pertama dengan `LRCLK=1` (kanan); `i2s_tone.c:63-147` menjalankan DMA ping-pong `2 × 48` frame pada `clk_sys = 150 MHz`, divider `24 + 106/256` untuk `48 kHz` (`i2s_tone_config.h:6-14`).
 - `pio_sm_set_clkdiv_int_frac8()` menulis `pio->sm[sm].clkdiv` langsung dalam satu store 32-bit (`hardware/pio.h:1856-1865`).
 - `oled_flush_step()` (`firmware/src/oled.c:332-399`) memblokir loop utama hingga `3489 µs` per halaman 128 byte menurut laporan pengguna (`docs/HANDOVER.md:19-21`).
+- Telemetri interval `tud_audio_rx_done_isr()` memakai `time_us_32()`; update counter dilakukan di callback tanpa logging, dan snapshot/reset counter per jendela dilakukan dari loop utama dengan interrupt dimatikan singkat.
 
 ### Hitungan
 - `48 kHz`: `48 frame/ms × 6 B = 288 B/ms`; `div_q8 = 6250` (`0 ppm` galat, `160 ppm/langkah`).

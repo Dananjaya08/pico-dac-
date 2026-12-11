@@ -4,11 +4,17 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#define USB_UNEXPECTED_SIZE_BIN_COUNT 5u
+
 typedef struct {
     uint64_t rx_bytes_total;
     uint64_t frames_total;
     uint32_t unexpected_pkt_sizes;
     uint32_t overruns;
+    uint32_t gap_max_us;
+    uint32_t gaps_over_2ms;
+    uint16_t last_unexpected_size;
+    uint32_t unexpected_by_size[USB_UNEXPECTED_SIZE_BIN_COUNT];
 } usb_audio_stats_t;
 
 bool usb_audio_stream_active(void);
