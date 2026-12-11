@@ -1,11 +1,35 @@
 #include <inttypes.h>
 #include <stdio.h>
 
+#include "audio_ring.h"
+#include "hardware/sync.h"
 #include "tusb.h"
 #include "usb_descriptors.h"
+#include "usb_device.h"
+
+#define AUDIO_FRAME_BYTES 6u
 
 static uint32_t current_sample_rate = 44100;
-static uint8_t audio_discard_buffer[CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX];
+static uint8_t audio_rx_packet[CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX];
+static volatile bool audio_stream_is_active;
+static volatile uint64_t usb_rx_bytes_total;
+static volatile uint64_t usb_frames_total;
+static volatile uint32_t usb_unexpected_pkt_sizes;
+static volatile uint32_t usb_overruns;
+
+static int32_t decode_pcm24_le(const uint8_t *sample)
+{
+    const uint32_t value =
+        (uint32_t)sample[0] |
+        ((uint32_t)sample[1] << 8) |
+        ((uint32_t)sample[2] << 16);
+
+    if ((value & 0x800000u) != 0u) {
+        return (int32_t)(value & 0x7fffffu) - 0x800000;
+    }
+
+    return (int32_t)value;
+}
 
 static bool supported_sample_rate(uint32_t sample_rate)
 {
@@ -99,6 +123,7 @@ static bool audio_clock_set_request(
     }
 
     current_sample_rate = requested;
+    audio_ring_request_flush();
     printf("USB rate SET accepted=%" PRIu32 "\r\n", current_sample_rate);
     return true;
 }
@@ -136,6 +161,58 @@ bool tud_audio_set_req_entity_cb(
     return false;
 }
 
+bool tud_audio_rx_done_isr(
+    uint8_t rhport,
+    uint16_t n_bytes_received,
+    uint8_t func_id,
+    uint8_t ep_out,
+    uint8_t cur_alt_setting)
+{
+    (void)rhport;
+    (void)ep_out;
+
+    if (func_id >= CFG_TUD_AUDIO) {
+        ++usb_unexpected_pkt_sizes;
+        return true;
+    }
+
+    usb_rx_bytes_total += n_bytes_received;
+    if (n_bytes_received > sizeof(audio_rx_packet)) {
+        ++usb_unexpected_pkt_sizes;
+        (void)tud_audio_n_clear_ep_out_ff(func_id);
+        return true;
+    }
+
+    const uint16_t bytes_read =
+        tud_audio_n_read(func_id, audio_rx_packet, n_bytes_received);
+    if (bytes_read != n_bytes_received ||
+        (n_bytes_received % AUDIO_FRAME_BYTES) != 0u) {
+        ++usb_unexpected_pkt_sizes;
+    }
+
+    const uint16_t complete_bytes =
+        (uint16_t)(bytes_read - (bytes_read % AUDIO_FRAME_BYTES));
+    bool packet_overran_ring = false;
+    for (uint16_t offset = 0; offset < complete_bytes;
+         offset += AUDIO_FRAME_BYTES) {
+        const audio_frame_t frame = {
+            .left = decode_pcm24_le(&audio_rx_packet[offset]),
+            .right = decode_pcm24_le(&audio_rx_packet[offset + 3u]),
+        };
+        ++usb_frames_total;
+
+        if (cur_alt_setting == 1u && audio_stream_is_active &&
+            !audio_ring_push_from_usb_isr(frame)) {
+            packet_overran_ring = true;
+        }
+    }
+
+    if (packet_overran_ring) {
+        ++usb_overruns;
+    }
+    return true;
+}
+
 bool tud_audio_set_itf_cb(
     uint8_t rhport,
     tusb_control_request_t const *request)
@@ -149,8 +226,19 @@ bool tud_audio_set_itf_cb(
         (unsigned)interface_number,
         (unsigned)alternate_setting);
 
-    return interface_number == ITF_NUM_AUDIO_STREAMING &&
-        alternate_setting <= 1;
+    if (interface_number != ITF_NUM_AUDIO_STREAMING ||
+        alternate_setting > 1u) {
+        return false;
+    }
+
+    if (alternate_setting == 0u) {
+        audio_stream_is_active = false;
+        audio_ring_request_flush();
+    } else {
+        audio_ring_request_flush();
+        audio_stream_is_active = true;
+    }
+    return true;
 }
 
 bool tud_audio_set_itf_close_ep_cb(
@@ -158,28 +246,59 @@ bool tud_audio_set_itf_close_ep_cb(
     tusb_control_request_t const *request)
 {
     (void)rhport;
-    (void)request;
+
+    const uint8_t interface_number = (uint8_t)tu_le16toh(request->wIndex);
+    if (interface_number == ITF_NUM_AUDIO_STREAMING) {
+        audio_stream_is_active = false;
+        audio_ring_request_flush();
+    }
     return true;
 }
 
 void tud_mount_cb(void)
 {
+    audio_stream_is_active = false;
+    audio_ring_request_flush();
     printf("USB mount\r\n");
 }
 
 void tud_umount_cb(void)
 {
+    audio_stream_is_active = false;
+    audio_ring_request_flush();
     printf("USB unmount\r\n");
 }
 
 void tud_suspend_cb(bool remote_wakeup_en)
 {
+    audio_stream_is_active = false;
+    audio_ring_request_flush();
     printf("USB suspend remote_wakeup=%u\r\n", remote_wakeup_en ? 1u : 0u);
 }
 
 void tud_resume_cb(void)
 {
+    audio_stream_is_active = false;
+    audio_ring_request_flush();
     printf("USB resume\r\n");
+}
+
+bool usb_audio_stream_active(void)
+{
+    return audio_stream_is_active;
+}
+
+usb_audio_stats_t usb_audio_take_stats(void)
+{
+    const uint32_t interrupt_state = save_and_disable_interrupts();
+    const usb_audio_stats_t stats = {
+        .rx_bytes_total = usb_rx_bytes_total,
+        .frames_total = usb_frames_total,
+        .unexpected_pkt_sizes = usb_unexpected_pkt_sizes,
+        .overruns = usb_overruns,
+    };
+    restore_interrupts(interrupt_state);
+    return stats;
 }
 
 void tud_cdc_rx_cb(uint8_t interface_number)
@@ -201,12 +320,5 @@ void tud_cdc_rx_cb(uint8_t interface_number)
                    written);
         }
         tud_cdc_n_write_flush(interface_number);
-    }
-}
-
-void usb_audio_discard_task(void)
-{
-    if (tud_audio_available() > 0) {
-        tud_audio_read(audio_discard_buffer, sizeof(audio_discard_buffer));
     }
 }

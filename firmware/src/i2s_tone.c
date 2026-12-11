@@ -7,16 +7,20 @@
 #include "hardware/regs/pio.h"
 #include "hardware/sync.h"
 #include "hardware/structs/pio.h"
+#include "audio_ring.h"
 #include "i2s_tone.pio.h"
 #include "i2s_tone_config.h"
 #include "i2s_tone_samples.h"
 #include "pico/stdlib.h"
+#include "usb_device.h"
 
 #define I2S_BCK_GPIO 2u
 #define I2S_LRCK_GPIO 3u
 #define I2S_DIN_GPIO 4u
 #define I2S_DMA_CHANNEL_COUNT 2u
 #define I2S_TONE_START_SILENCE_US 200000u
+#define I2S_DMA_IRQ_PRIORITY 0x40u
+#define USB_DEVICE_IRQ_PRIORITY 0x80u
 
 static uint32_t silence_buffer[I2S_TONE_WORDS_PER_DMA_BUFFER];
 static uint32_t tone_buffers[I2S_DMA_CHANNEL_COUNT][I2S_TONE_WORDS_PER_DMA_BUFFER];
@@ -28,6 +32,9 @@ static uint32_t stream_started_at_us;
 static volatile bool tone_active;
 static volatile uint32_t dma_blocks;
 static volatile uint32_t max_irq_duration_us;
+static volatile uint32_t virtual_underruns;
+static volatile uint32_t ring_fill_min = UINT32_MAX;
+static volatile uint32_t ring_fill_max;
 static uint32_t txstall_events;
 static bool initialized;
 
@@ -46,6 +53,31 @@ static void dma_irq_handler(void)
 
         dma_irqn_acknowledge_channel(0, channel);
         ++dma_blocks;
+
+        (void)audio_ring_consume_flush_from_dma_irq();
+        if (usb_audio_stream_active()) {
+            const uint32_t ring_fill = audio_ring_fill_snapshot();
+            if (ring_fill < ring_fill_min) {
+                ring_fill_min = ring_fill;
+            }
+            if (ring_fill > ring_fill_max) {
+                ring_fill_max = ring_fill;
+            }
+
+            bool virtual_underrun = false;
+            for (uint frame_index = 0;
+                 frame_index < I2S_TONE_FRAMES_PER_DMA_BUFFER;
+                 ++frame_index) {
+                audio_frame_t discarded_frame;
+                if (!audio_ring_pop_from_dma_irq(&discarded_frame)) {
+                    virtual_underrun = true;
+                    break;
+                }
+            }
+            if (virtual_underrun) {
+                ++virtual_underruns;
+            }
+        }
 
         const uint32_t *source =
             tone_active ? tone_buffers[channel_index] : silence_buffer;
@@ -132,11 +164,16 @@ bool i2s_tone_init(void)
         DMA_IRQ_0,
         dma_irq_handler,
         PICO_SHARED_IRQ_HANDLER_DEFAULT_ORDER_PRIORITY);
+    irq_set_priority(DMA_IRQ_0, I2S_DMA_IRQ_PRIORITY);
+    irq_set_priority(USBCTRL_IRQ, USB_DEVICE_IRQ_PRIORITY);
     irq_set_enabled(DMA_IRQ_0, true);
 
     tone_active = false;
     dma_blocks = 0;
     max_irq_duration_us = 0;
+    virtual_underruns = 0;
+    ring_fill_min = UINT32_MAX;
+    ring_fill_max = 0;
     txstall_events = 0;
     stream_started_at_us = time_us_32();
     initialized = true;
@@ -173,10 +210,17 @@ i2s_tone_stats_t i2s_tone_take_stats(void)
         .dma_blocks = dma_blocks,
         .max_irq_duration_us = max_irq_duration_us,
         .txstall_events = txstall_events,
+        .virtual_underruns = virtual_underruns,
+        .ring_fill_min =
+            ring_fill_min == UINT32_MAX ? 0u : ring_fill_min,
+        .ring_fill_max =
+            ring_fill_min == UINT32_MAX ? 0u : ring_fill_max,
         .tx_fifo_level = (uint8_t)pio_sm_get_tx_fifo_level(i2s_pio, i2s_sm),
         .tone_active = tone_active,
     };
     max_irq_duration_us = 0;
+    ring_fill_min = UINT32_MAX;
+    ring_fill_max = 0;
     restore_interrupts(interrupt_state);
     return stats;
 }

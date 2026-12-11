@@ -51,13 +51,14 @@ int main(void)
 
     uint32_t iteration = 0;
     uint32_t previous_dma_blocks = 0;
+    uint32_t previous_virtual_underruns = 0;
+    uint64_t previous_usb_rx_bytes = 0;
     bool indicator_state = false;
     bool last_tone_active = false;
     uint64_t next_report_us = time_us_64() + 1000000;
 
     while (true) {
         tud_task();
-        usb_audio_discard_task();
         if (i2s_started) {
             i2s_tone_poll();
         }
@@ -87,22 +88,47 @@ int main(void)
                    (unsigned long long)(now_us / 1000),
                    oled_get_flush_max_us());
 
+            const usb_audio_stats_t usb_stats = usb_audio_take_stats();
+            const uint64_t usb_rx_bytes_per_second =
+                usb_stats.rx_bytes_total - previous_usb_rx_bytes;
+            previous_usb_rx_bytes = usb_stats.rx_bytes_total;
+            printf(
+                "usb_rx_bytes/s=%" PRIu64
+                " usb_frames_total=%" PRIu64
+                " usb_unexpected_pkt_sizes=%" PRIu32
+                " overruns=%" PRIu32 "\r\n",
+                usb_rx_bytes_per_second,
+                usb_stats.frames_total,
+                usb_stats.unexpected_pkt_sizes,
+                usb_stats.overruns);
+
             if (i2s_started) {
                 const i2s_tone_stats_t stats = i2s_tone_take_stats();
                 const uint32_t blocks_per_second =
                     stats.dma_blocks - previous_dma_blocks;
+                const uint32_t virtual_underruns_per_second =
+                    stats.virtual_underruns - previous_virtual_underruns;
                 previous_dma_blocks = stats.dma_blocks;
+                previous_virtual_underruns = stats.virtual_underruns;
                 last_tone_active = stats.tone_active;
                 printf(
                     "i2s_rate=%u Hz dma_blocks=%" PRIu32
                     "/s max_irq_us=%" PRIu32 " txstall=%" PRIu32
-                    " fifo_words=%u tone_active=%u\r\n",
+                    " fifo_words=%u tone_active=%u"
+                    " ring_fill_min=%" PRIu32
+                    " ring_fill_max=%" PRIu32
+                    " virtual_underruns/s=%" PRIu32
+                    " virtual_underruns_total=%" PRIu32 "\r\n",
                     I2S_TONE_SAMPLE_RATE_HZ,
                     blocks_per_second,
                     stats.max_irq_duration_us,
                     stats.txstall_events,
                     stats.tx_fifo_level,
-                    stats.tone_active ? 1u : 0u);
+                    stats.tone_active ? 1u : 0u,
+                    stats.ring_fill_min,
+                    stats.ring_fill_max,
+                    virtual_underruns_per_second,
+                    stats.virtual_underruns);
             }
 
             indicator_state = !indicator_state;

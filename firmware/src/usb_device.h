@@ -1,6 +1,17 @@
 #ifndef USB_DEVICE_H_
 #define USB_DEVICE_H_
 
-void usb_audio_discard_task(void);
+#include <stdbool.h>
+#include <stdint.h>
+
+typedef struct {
+    uint64_t rx_bytes_total;
+    uint64_t frames_total;
+    uint32_t unexpected_pkt_sizes;
+    uint32_t overruns;
+} usb_audio_stats_t;
+
+bool usb_audio_stream_active(void);
+usb_audio_stats_t usb_audio_take_stats(void);
 
 #endif

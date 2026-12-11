@@ -8,6 +8,9 @@ typedef struct {
     uint32_t dma_blocks;
     uint32_t max_irq_duration_us;
     uint32_t txstall_events;
+    uint32_t virtual_underruns;
+    uint32_t ring_fill_min;
+    uint32_t ring_fill_max;
     uint8_t tx_fifo_level;
     bool tone_active;
 } i2s_tone_stats_t;
