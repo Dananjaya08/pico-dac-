@@ -93,12 +93,12 @@ int main(void)
                 usb_stats.rx_bytes_total - previous_usb_rx_bytes;
             previous_usb_rx_bytes = usb_stats.rx_bytes_total;
             printf(
-                "usb_rx_bytes/s=%" PRIu64
-                " usb_frames_total=%" PRIu64
+                "usb_rx_bytes/s=%llu"
+                " usb_frames_total=%llu"
                 " usb_unexpected_pkt_sizes=%" PRIu32
                 " overruns=%" PRIu32 "\r\n",
-                usb_rx_bytes_per_second,
-                usb_stats.frames_total,
+                (unsigned long long)usb_rx_bytes_per_second,
+                (unsigned long long)usb_stats.frames_total,
                 usb_stats.unexpected_pkt_sizes,
                 usb_stats.overruns);
 
