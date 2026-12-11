@@ -31,7 +31,9 @@ add_compile_definitions(
 pico_sdk_init()
 
 add_executable(pico_dac_stage3a
+    src/audio_ring.c
     src/buttons.c
+    src/i2s_audio.c
     src/i2s_tone.c
     src/main.c
     src/i2s_tone_samples.c
