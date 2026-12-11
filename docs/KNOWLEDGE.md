@@ -409,3 +409,22 @@ bersumber dari instruksi pengguna tanggal 2026-12-07.
     deskriptor dan PID baru. Acuan TinyUSB untuk Windows Full-Speed merujuk
     format feedback 16.16/4 byte; rincian mode harus diverifikasi sebelum
     eksperimen.
+
+11. **Laporan uji perangkat audio USB-ke-I2S, commit 3 (2026-12-09).**
+    Pengguna melaporkan log UART 390 detik dari firmware `7767e53` saat
+    PCM24 48 kHz diputar dari Windows. USB audio masuk; state `PREFILL`→`RUN`
+    pada iterasi 30; `tone_active=0` setelah iterasi 1; `atten_db=-20`,
+    `txstall=0`, `dma_blocks=1000/s`, `overruns=0`; `max_irq_us` 37–38 us,
+    mencapai 66 us saat masuk RUN. Isi ring dilaporkan turun 384→48 frame
+    dalam ~57 s (`336/57 ≈ 5,9`, sekitar 6,0 frame/s atau 125 ppm relatif
+    terhadap 48 kHz); satu paket 48 frame hilang tiap ~8 s, dengan enam
+    underrun pada iterasi 95, 144, 200, 257, 323, 379. Tiga underrun lain
+    pada iterasi 104, 297, 300 bertepatan dengan `usb_rx_bytes/s=282816`/
+    `283104`, kekurangan 864/816 frame (17–18 paket, ~17–18 ms), dan
+    `ring_fill_min=0`. `usb_unexpected_pkt_sizes` naik 0→11; laporan
+    pengguna menyebut sisa 4 byte saat dibagi 6, tetapi ukuran paket aktual
+    belum diketahui. **Status: LAPORAN PENGGUNA, bukan pengukuran independen.**
+    Penurunan fill menunjukkan selisih laju relatif pada interval itu; tidak
+    membuktikan apakah jam host atau Pico yang bergeser. Hasil mendengar audio
+    belum dilaporkan. Ring 384 frame (8 ms) tidak cukup menahan lubang
+    17–18 ms yang dilaporkan.

@@ -1,6 +1,6 @@
 # Desain Tahap 3b: Audio USB (UAC2) ke DAC PCM5102A
 
-**Status:** Desain tahap 3b pada cabang `fw/stage3b-usb-audio` (berbasis `main` @ `e359452`). Commit 0 dan 1 sudah dibuat; commit 2 menambahkan penerimaan USB dan konsumen DMA sementara yang membuang sampel tanpa mengubah keluaran I2S. Implementasi tahap 3b belum diuji di perangkat.
+**Status:** Firmware commit 3 (`7767e53`) terbuild. Hasil uji perangkat di bawah adalah LAPORAN PENGGUNA 2026-12-09; belum diverifikasi independen. Hasil mendengar audio belum dilaporkan.
 
 ---
 
@@ -152,6 +152,18 @@ Rumus dasar: `div_q8 = (clk_sys * 256) / (128 * Fs) = (clk_sys * 2) / Fs`.
 - **Dithering, sideband, dan opsi kualitas (belum dikerjakan):** pembaruan divider per blok sekitar 1 ms memodulasi fase clock. Perkiraan kasar sideband `-50` sampai `-60 dB` pada nada 10 kHz adalah **bukan pengukuran** dan **tidak terverifikasi**. Opsi perbaikan: (i) dithering lebih cepat dari 1 kHz, misalnya DMA berpacu timer; (ii) endpoint asinkron dengan feedback, yang memerlukan perubahan deskriptor dan PID baru. Acuan TinyUSB yang dirujuk untuk mode Full-Speed menyatakan feedback Windows memakai 16.16/4 byte; detail implementasi dan persyaratan mode wajib diverifikasi sebelum eksperimen. Perubahan itu tidak termasuk tahap ini.
 - **Perubahan divider/rate:** `pio_sm_set_clkdiv_int_frac8()` menulis register divider; jangan memanggil `pio_sm_clkdiv_restart()` saat streaming berjalan karena reset accumulator pecahan dapat mengubah fase pulsa. Ketika host mengubah `SET_CUR`, callback menerbitkan permintaan lifecycle; DMA IRQ mengosongkan ring dan menerapkan state/rate pada batas konsumsi yang aman. Detail perubahan rate 44,1/48 kHz dikerjakan pada langkah 4.
 
+### 4.3 Hasil uji perangkat commit 3 (LAPORAN PENGGUNA)
+
+Laporan pengguna tanggal 2026-12-09, firmware `7767e53`, log UART 390 detik saat PCM24 48 kHz diputar dari Windows:
+
+- Streaming USB berjalan; state beralih `PREFILL` ke `RUN` pada iterasi 30. `tone_active=0` setelah iterasi 1, `atten_db=-20`, `txstall=0`, `dma_blocks=1000/s`, dan `overruns=0`.
+- `max_irq_us` tercatat 37–38 us, meningkat hingga 66 us saat masuk `RUN`.
+- **Drift terhitung dari log ring:** isi turun dari 384 ke 48 frame dalam sekitar 57 detik, yaitu `336 / 57 ≈ 5,9` frame/s (dilaporkan sebagai 6,0 frame/s), setara kira-kira 125 ppm dari 48.000 frame/s. Ini menunjukkan laju relatif ring pada jendela tersebut; tidak membuktikan apakah clock host atau Pico yang bergeser.
+- Kehilangan satu paket 48 frame (baris `usb_rx_bytes/s=287712`) dilaporkan tiap sekitar 8 detik. Enam underrun yang dikaitkan pengguna dengan drift terjadi pada iterasi 95, 144, 200, 257, 323, dan 379; jaraknya sekitar 49–57 detik.
+- Tiga underrun lain (iterasi 104, 297, 300) bertepatan dengan turunnya `usb_rx_bytes/s` ke `282816`/`283104`, atau kekurangan 864/816 frame (17–18 paket, sekitar 17–18 ms), dan `ring_fill_min=0`. Ring prefill 384 frame (8 ms) tidak menahan lubang data sebesar itu dalam uji tersebut.
+- `usb_unexpected_pkt_sizes` naik dari 0 ke 11. Pengguna mendapati sisa 4 byte setelah membagi panjang dengan 6 byte/frame; ukuran paket aktual belum diketahui dan perlu dicatat langsung oleh telemetri.
+- **Hasil mendengar audio: belum dilaporkan.** Angka, urutan peristiwa, dan kesimpulan di atas adalah laporan pengguna dari UART, bukan pengukuran independen atau verifikasi kualitas audio.
+
 ---
 
 ## 5. Keselamatan Telinga & Fungsi Konversi Tunggal
@@ -265,6 +277,7 @@ Commit 3 memakai fixed divider tanpa trim; trim hanya direncanakan untuk commit 
 - Uji drain-only commit 2, 2026-12-09, log UART 80 detik: `288000 byte/s` saat playback dan nol saat idle; `usb_unexpected_pkt_sizes=0`, `overruns=0`, `txstall=0`, `dma_blocks=1000/s`, `max_irq_us=13` (`17` pada detik pertama).
 - Tiga kali penurunan menjadi `287712 byte/s` per interval 8 detik; penghitung menunjukkan 383952 frame dalam 8 detik (48 frame lebih sedikit dari nominal 384000). Virtual underrun mengelompok sekitar 8–9 detik.
 - Interpretasi sekitar `125 ppm`, ring turun sekitar `6 frame/s`, dan estimasi kosong dalam `64 detik` adalah inferensi pengguna dari pola tersebut. Perbedaan basis waktu perangkat/SOF host belum diverifikasi independen; audio belum dialirkan ke DAC pada pengujian ini.
+- Uji commit 3, 2026-12-09, log UART 390 detik: ring turun 336 frame (`384` ke `48`) dalam ~57 s (`~6 frame/s`, sekitar 125 ppm relatif), enam underrun yang dikaitkan dengan drift, dan tiga lubang host 17–18 ms yang bertepatan dengan `ring_fill_min=0`. `usb_unexpected_pkt_sizes` naik 0→11. Seluruhnya LAPORAN PENGGUNA; audio terdengar belum dilaporkan, dan sumber clock serta ukuran paket abnormal belum diketahui.
 
 ### Asumsi desain
 - USB host mengirim paket isochronous setiap 1 ms dengan jitter yang dapat ditampung oleh headroom target `384` frame (~8 ms) dan kapasitas total `1024` frame (~21 ms).
@@ -275,5 +288,5 @@ Commit 3 memakai fixed divider tanpa trim; trim hanya direncanakan untuk commit 
 - Perilaku nyata host Windows/Linux/Android (pola paket `44/45` frame, perilaku `SET_CUR` saat streaming, dan perilaku `suspend/resume`).
 - Stabilitas PLL PCM5102A terhadap dithering divider PIO saat streaming musik nyata dan perubahan rate tanpa menghentikan clock.
 - Jitter BCK/LRCK aktual, kualitas audio/noise floor, dan level tegangan keluaran (tidak ada logic analyzer atau osiloskop).
-- Drift host terhadap clock lokal dan penyebab pola kehilangan paket belum diverifikasi independen. Laporan pengguna mengindikasikan sekitar 125 ppm; trim kini direncanakan, tetapi nilai aktual, arah, kestabilan, dan dampak audionya belum diukur pada jalur USB-ke-DAC.
+- Selisih laju relatif ring sekitar 125 ppm dihitung dari penurunan fill yang dilaporkan pengguna. Sumber selisih clock (host atau Pico), variasi jangka panjang, dan hubungan kausal dengan lubang USB belum terverifikasi independen; kualitas audio juga belum dilaporkan.
 - Kompatibilitas Android OTG.
