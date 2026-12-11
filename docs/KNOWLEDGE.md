@@ -380,3 +380,32 @@ bersumber dari instruksi pengguna tanggal 2026-12-07.
    verifikasi level tegangan dan sambungan board yang digunakan.
    Sumber: saran asisten AI (Claude) dalam sesi perencanaan, 2026-12-07.
    **Status: SARAN, belum dicoba.**
+
+9. **Laporan uji drain-only USB tahap 3b (2026-12-09).** Laporan pengguna dari
+   log UART 80 detik saat nada uji I2S masih aktif: `usb_rx_bytes/s=288000`
+   ketika memutar PCM24 48 kHz dan nol saat idle; `usb_unexpected_pkt_sizes=0`,
+   `overruns=0`, `txstall=0`, `dma_blocks=1000/s`, `max_irq_us=13` (17 pada
+   detik pertama). Tiga kali, `usb_rx_bytes/s` turun menjadi `287712` tepat
+   setiap 8 detik; `usb_frames_total=383952`, kurang 48 frame dari nominal
+   384000 selama 8 detik. `virtual_underruns` juga berkelompok sekitar setiap
+   8–9 detik. **Status: LAPORAN PENGGUNA, bukan pengukuran independen.**
+   Interpretasi sekitar 125 ppm, ring turun kira-kira 6 frame/detik, dan
+   perkiraan ring 384 frame kosong sekitar 64 detik adalah inferensi dari
+   log; perbedaan basis waktu window perangkat dan SOF host masih mungkin dan
+   belum diverifikasi. Ini belum menguji audio USB keluar ke DAC.
+
+10. **Kebutuhan kendali laju dan kualitas clock tahap 3b.** Karena pola laporan
+    di atas, trim lambat direncanakan terpisah setelah integrasi audio fixed
+    48 kHz: EMA atas `ring_fill - 384`, konstanta waktu beberapa detik,
+    `RATE_TRIM_MAX_PPM=400`, dan telemetri `rate_trim_ppm`. Sekitar 125 ppm
+    setara rata-rata 0,78 langkah divider Q8 pada divider nominal 6250; dither
+    6250/6251 diperkirakan memilih 6251 hampir terus-menerus untuk arah
+    koreksi yang dibutuhkan bila ring memang menurun. **Status: RENCANA,
+    belum diimplementasikan atau diuji.** Perkiraan sideband dithering blok
+    1 ms sekitar −50 hingga −60 dB pada nada 10 kHz adalah perkiraan kasar,
+    bukan pengukuran dan tidak terverifikasi. Pilihan kualitas lanjutan yang
+    belum dikerjakan: dither lebih cepat dari 1 kHz (contoh DMA berpacu timer)
+    atau endpoint asinkron dengan feedback; opsi terakhir memerlukan perubahan
+    deskriptor dan PID baru. Acuan TinyUSB untuk Windows Full-Speed merujuk
+    format feedback 16.16/4 byte; rincian mode harus diverifikasi sebelum
+    eksperimen.
