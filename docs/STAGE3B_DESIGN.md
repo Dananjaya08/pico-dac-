@@ -30,10 +30,10 @@ USB Controller RP2350 -> dcd_rp2040 -> audiod_xfer_isr() -> audiod_rx_xfer_isr()
   ▼
 tud_audio_rx_done_isr() [Konteks: USB ISR]
   │  Membaca paket via tud_audio_n_read(), unpack PCM24 LE -> int32_t (L, R),
-  │  menulis ke SPSC Frame Ring Buffer (kapasitas 1024 frame)
+  │  menulis ke SPSC Frame Ring Buffer (kapasitas 4096 frame)
   ▼
-SPSC Frame Ring Buffer (SRAM statis: 1024 frame x 8 B = 8192 B)
-  │  Target isi: 384 frame (~8,0 ms @ 48 kHz; ~8,71 ms @ 44,1 kHz)
+SPSC Frame Ring Buffer (SRAM statis: 4096 frame x 8 B = 32768 B)
+  │  Prefill: 1536 frame (~32 ms @ 48 kHz)
   ▼
 dma_irq_handler() [Konteks: DMA_IRQ_0, tiap 1 blok = 48 frame]
   │  Commit 2 sementara: menguras hingga 48 frame, membuang sampelnya,
@@ -61,10 +61,10 @@ PIO0 SM TX FIFO (join TX 8 kata = 4 frame stereo) -> i2s_tone.pio -> PCM5102A
 
 | Komponen | @ 48 kHz | @ 44,1 kHz |
 |---|---:|---:|
-| Target isi SPSC Ring Buffer (`384` frame) | `8,00 ms` | `8,71 ms` |
+| Prefill SPSC Ring Buffer (`1536` frame) | `32,00 ms` | `34,83 ms` |
 | DMA ping-pong (`1` blok aktif + `1` blok siap, `48`–`96` frame) | `1,00`–`2,00 ms` | `1,09`–`2,18 ms` |
 | PIO TX FIFO (`8` kata = `4` frame stereo, `i2s_tone.c:84,101`) | `0,083 ms` | `0,091 ms` |
-| **Total latensi nominal** | **~9,1–10,1 ms** | **~9,9–11,0 ms** |
+| **Total latensi nominal dari prefill + pipeline** | **~33,1–34,1 ms** | **~36,0–37,1 ms** |
 
 ---
 
@@ -90,7 +90,7 @@ Dari pembacaan sumber TinyUSB 0.21.0:
 
 | Opsi | Deskripsi | Keunggulan | Risiko / Kelemahan | Waktu terburuk (Cortex-M33 @ 150 MHz) |
 |---|---|---|---|---|
-| **(A) Unpack di USB ISR -> SPSC -> Konversi/Atenuasi/Pack di IRQ DMA** | USB ISR menguras `tud_audio_n_read()` ke SPSC 1024 frame; `DMA_IRQ_0` mengonversi, mengatenuasi, mem-pack `(R, L)`, dan mengisi buffer ping-pong. | Kebal total terhadap blokade loop utama (`oled_flush_max_us=3489` µs); latensi rendah (~10 ms); satu core; tanpa kompleksitas sinkronisasi antar-core. | Menambah kerja di `DMA_IRQ_0` dan USB ISR; perlu menjaga durasi kedua ISR tetap singkat. | USB ISR: ~48 frame × ~15 siklus ≈ **~4,8 µs**. DMA IRQ: ~48 frame × ~25 siklus ≈ **~8,0 µs** per 1 ms (< 0,8% CPU; bandingkan `max_irq_us=1` saat ini). |
+| **(A) Unpack di USB ISR -> SPSC -> Konversi/Atenuasi/Pack di IRQ DMA** | USB ISR menguras `tud_audio_n_read()` ke SPSC 4096 frame; `DMA_IRQ_0` mengonversi, mengatenuasi, mem-pack `(R, L)`, dan mengisi buffer ping-pong. | Kebal total terhadap blokade loop utama (`oled_flush_max_us=3489` µs); latensi sekitar 33–34 ms pada prefill 1536 frame; satu core; tanpa kompleksitas sinkronisasi antar-core. | Menambah kerja di `DMA_IRQ_0` dan USB ISR; perlu menjaga durasi kedua ISR tetap singkat. | USB ISR: ~48 frame × ~15 siklus ≈ **~4,8 µs**. DMA IRQ: ~48 frame × ~25 siklus ≈ **~8,0 µs** per 1 ms (< 0,8% CPU; bandingkan `max_irq_us=1` saat ini). |
 | **(B) Core 1 khusus audio** | Core 1 memproses USB->I2S atau DSP. | Membebaskan Core 0 sepenuhnya. | Overkill untuk beban < 1,5% CPU; menambah sinkronisasi antar-core dan pertimbangan flash/XIP lock sebelum DSP ada. | Sama (~13 µs/ms), ditambah overhead spinlock/FIFO antar-core. |
 | **(C) Antrean dalam yang diisi loop utama** | `tud_task()` / loop utama membaca `tud_audio_read()` dan mengisi antrean untuk DMA. | Tidak menambah kode di USB ISR. | **Berisiko gagal/underrun:** `oled_flush_step()` memblokir loop utama ~3,5 ms (`oled_flush_max_us=3489`), sedangkan `ep_out_ff` hanya 1 ms (`288` B), sehingga `ep_out_ff` akan overflow dan loop utama telat mengisi saat jeda OLED. | Blokade loop utama **3.489 µs** > periode 1 ms paket USB. |
 
@@ -102,17 +102,15 @@ Dari pembacaan sumber TinyUSB 0.21.0:
 
 - **Struktur data:**
   - Elemen frame: `typedef struct { int32_t left; int32_t right; } audio_frame_t;` (`8` byte/frame; sampel 24-bit signed disimpan sign-extended di `int32_t`).
-  - Kapasitas: `AUDIO_RING_CAPACITY = 1024u` frame (pangkat dua; total SRAM `1024 × 8 = 8192` byte = `8 KiB` dari `520 KB` SRAM RP2350).
+  - Kapasitas: `AUDIO_RING_CAPACITY = 4096u` frame (pangkat dua; total SRAM `4096 × 8 = 32768` byte = `32 KiB` dari `520 KB` SRAM RP2350).
   - Indeks: `volatile uint32_t wr_idx` (monoton, hanya ditulis produser/USB ISR) dan `volatile uint32_t rd_idx` (monoton, hanya ditulis konsumen/`DMA_IRQ_0`). Akses array memakai `idx & (AUDIO_RING_CAPACITY - 1u)`.
   - `fill = wr_idx - rd_idx` (aritmetika unsigned 32-bit aman terhadap wrap).
   - Barrier memori: `__dmb()` setelah menulis elemen sebelum `wr_idx = next_wr`, dan `__dmb()` setelah membaca `wr_idx` sebelum membaca elemen.
 - **Konstanta ambang dan perilaku:**
-  - `RING_TARGET_FRAMES = 384u` (~8,0 ms @ 48 kHz; ~8,71 ms @ 44,1 kHz).
-  - `RING_START_THRESHOLD = 384u` (saat `alt=1` mulai, DMA tetap mengirim nol sampai isi mencapai 384 frame, lalu memulai fade-in ~50 ms).
-  - `RING_LOW_SLIP_THRESHOLD = 96u` (~2,0 ms): jika isi turun di bawah 96 frame, cadangan mengulang 1 frame terakhir dalam blok tersebut untuk memberi ruang +1 frame (dihitung di `rate_slip_repeats`).
-  - `RING_HIGH_SLIP_THRESHOLD = 768u` (~16,0 ms): jika isi melewati 768 frame, cadangan membuang 1 frame untuk menurunkan isi -1 frame (dihitung di `rate_slip_drops`).
-  - **Underrun (`fill < 48` saat streaming aktif):** sisa frame yang kurang diisi `0` (atau fade-out cepat ke nol), penghitung `underruns++`, dan status kembali ke fase pre-fill/fade-in saat data pulih agar tidak berbunyi klik.
-  - **Overrun (`(wr_idx - rd_idx) + pkt_frames > 1024`):** frame berlebih dari paket baru dibuang (tidak menimpa data yang belum dibaca), penghitung `overruns++` satu kali untuk setiap paket yang kehilangan sedikitnya satu frame.
+  - `AUDIO_RING_PREFILL_FRAMES = 1536u` (~32 ms @ 48 kHz; ~34,83 ms @ 44,1 kHz). Saat `alt=1` mulai atau setelah underrun, DMA tetap mengirim senyap hingga isi ring mencapai ambang ini, lalu memulai fade-in ~50 ms.
+  - Ring yang sepenuhnya terisi menampung `4096 / 48000 ≈ 85,3 ms` pada 48 kHz. Kapasitas ini adalah batas atas buffering, bukan target latensi normal.
+  - **Underrun (`fill < 48` saat streaming aktif):** frame yang tersedia dalam blok diturunkan dengan fade-out lalu sisa diisi `0`; penghitung `underruns++`, dan status kembali ke PREFILL hingga isi mencapai 1536 frame.
+  - **Overrun (`(wr_idx - rd_idx) + pkt_frames > 4096`):** frame berlebih dari paket baru dibuang (tidak menimpa data yang belum dibaca), penghitung `overruns++` satu kali untuk setiap paket yang kehilangan sedikitnya satu frame.
   - **Validasi panjang paket USB:** `n_bytes_received` harus kelipatan `6` byte dan `<= 288` byte. Jika bukan kelipatan `6` (atau `> 288`), penghitung `usb_unexpected_pkt_sizes++` dinaikkan; hanya kelipatan `6` yang utuh yang diproses (sisa byte diabaikan).
   - **Permintaan flush/reset:** callback siklus hidup USB tidak boleh menulis `rd_idx` atau mengubah ring seolah-olah menjadi konsumen. Callback hanya menerbitkan `volatile uint32_t flush_request = 1` dengan barrier memori. `DMA_IRQ_0` adalah satu-satunya pihak yang membaca lalu menghapus permintaan dan memindahkan `rd_idx` ke `wr_idx`; semua pengosongan/reset logis dilakukan di sana. Permintaan bersifat idempoten dan beberapa event sebelum dikonsumsi boleh bergabung menjadi satu flush.
   - **Kepemilikan state realtime:** `wr_idx` hanya ditulis USB ISR; `rd_idx`, fade state dan penghitung slip hanya ditulis DMA IRQ. `flush_request` ditulis event USB/lifecycle, tetapi hanya dibaca/dihapus DMA IRQ. Variabel dither dan filter error tidak ada pada langkah 48 kHz. Jika kelak diperlukan pada 44,1 kHz, kepemilikannya tunggal di DMA IRQ; tidak ada penulis lain dari callback atau loop utama.
@@ -147,8 +145,8 @@ Rumus dasar: `div_q8 = (clk_sys * 256) / (128 * Fs) = (clk_sys * 2) / Fs`.
 - **Modulasi divider dan sideband:** dithering divider yang diperbarui per blok sekitar 1 ms memodulasi fase clock dan dapat menimbulkan sideband; ini juga perlu dievaluasi untuk pola dua nilai 44,1 kHz. Perkiraan kasar sideband sekitar `-50` sampai `-60 dB` pada nada 10 kHz adalah **bukan hasil pengukuran** dan **tidak terverifikasi**. Opsi perbaikan nanti adalah pembaruan divider lebih cepat dari 1 kHz (misalnya DMA berpacu timer), yang memerlukan evaluasi tersendiri.
 - **Laporan pengguna commit 2 (2026-12-09):** pada log UART 80 detik dengan nada uji I2S masih aktif, `usb_rx_bytes/s=288000` saat memutar PCM24 48 kHz dan nol saat idle; `usb_unexpected_pkt_sizes=0`, `overruns=0`, `txstall=0`, `dma_blocks=1000/s`, `max_irq_us=13` (17 pada detik pertama). Tiga kali, byte rate turun menjadi `287712` tepat pada jendela 8 detik; selisih kumulatif `usb_frames_total=383952`, yaitu kurang 48 frame dari `8 × 48000`. `virtual_underruns` juga berkelompok setiap sekitar 8–9 detik.
 - **Tafsiran laju, belum diverifikasi independen:** pola tersebut ditafsirkan sekitar `125 ppm` antara clock frame host dan clock perangkat. Perbedaan jam/window penghitungan 1 detik perangkat dengan SOF host masih merupakan penjelasan alternatif. Jika ring target `384` frame turun sekitar `6` frame/detik, estimasi waktu sampai kosong sekitar `64` detik (`384 / 6`); ini inferensi, bukan uji streaming USB-ke-DAC.
-- **Rencana commit 3b — kendali laju lambat:** gunakan `RATE_TRIM_MAX_PPM = 400` dan EMA atas `ring_fill - 384` dengan konstanta waktu beberapa detik. Trim menyesuaikan laju sink secara perlahan untuk mempertahankan ring di sekitar 384 frame. Pada 48 kHz satu langkah divider Q8 bernilai sekitar 160 ppm; trim sekitar 125 ppm setara rata-rata kira-kira `0,78` langkah. Karena itu dithering dua-nilai `6250/6251` akan memakai `6251` hampir sepanjang waktu pada arah koreksi yang diperkirakan dari ring yang menurun. Perilaku rinci saat mengubah arah, batas trim, serta implementasi dither wajib diuji.
-- **Pre-fill dan underrun untuk trim 3b:** selama `PREFILL`, pakai divider nominal dan jangan memperbarui EMA. Jika terjadi underrun, fade-out/keluarkan nol, kembali ke `PREFILL`, kembalikan trim ke nominal dan reset EMA; aktifkan trim kembali hanya setelah ring mencapai 384 frame dan masuk `RUN`. Seluruh state EMA, trim, dan accumulator divider hanya dimiliki DMA IRQ.
+- **Rencana commit 3b — kendali laju lambat (belum dikerjakan):** gunakan `RATE_TRIM_MAX_PPM = 400` dan EMA atas `ring_fill - 1536` dengan konstanta waktu beberapa detik. Trim dirancang mempertahankan isi sekitar ambang prefill 1536 frame. Pada 48 kHz satu langkah divider Q8 bernilai sekitar 160 ppm; estimasi laju relatif 125 ppm setara rata-rata kira-kira `0,78` langkah. Perilaku dan arah dithering 6250/6251 harus dikonfirmasi melalui telemetri dan uji perangkat.
+- **Prefill dan underrun untuk trim 3b (belum dikerjakan):** selama `PREFILL`, pakai divider nominal dan jangan memperbarui EMA. Jika terjadi underrun, fade-out/keluarkan nol, kembali ke `PREFILL`, kembalikan trim ke nominal dan reset EMA; aktifkan trim kembali hanya setelah ring mencapai 1536 frame dan masuk `RUN`. Seluruh state EMA, trim, dan accumulator divider hanya dimiliki DMA IRQ.
 - **Dithering, sideband, dan opsi kualitas (belum dikerjakan):** pembaruan divider per blok sekitar 1 ms memodulasi fase clock. Perkiraan kasar sideband `-50` sampai `-60 dB` pada nada 10 kHz adalah **bukan pengukuran** dan **tidak terverifikasi**. Opsi perbaikan: (i) dithering lebih cepat dari 1 kHz, misalnya DMA berpacu timer; (ii) endpoint asinkron dengan feedback, yang memerlukan perubahan deskriptor dan PID baru. Acuan TinyUSB yang dirujuk untuk mode Full-Speed menyatakan feedback Windows memakai 16.16/4 byte; detail implementasi dan persyaratan mode wajib diverifikasi sebelum eksperimen. Perubahan itu tidak termasuk tahap ini.
 - **Perubahan divider/rate:** `pio_sm_set_clkdiv_int_frac8()` menulis register divider; jangan memanggil `pio_sm_clkdiv_restart()` saat streaming berjalan karena reset accumulator pecahan dapat mengubah fase pulsa. Ketika host mengubah `SET_CUR`, callback menerbitkan permintaan lifecycle; DMA IRQ mengosongkan ring dan menerapkan state/rate pada batas konsumsi yang aman. Detail perubahan rate 44,1/48 kHz dikerjakan pada langkah 4.
 
@@ -160,7 +158,7 @@ Laporan pengguna tanggal 2026-12-09, firmware `7767e53`, log UART 390 detik saat
 - `max_irq_us` tercatat 37–38 us, meningkat hingga 66 us saat masuk `RUN`.
 - **Drift terhitung dari log ring:** isi turun dari 384 ke 48 frame dalam sekitar 57 detik, yaitu `336 / 57 ≈ 5,9` frame/s (dilaporkan sebagai 6,0 frame/s), setara kira-kira 125 ppm dari 48.000 frame/s. Ini menunjukkan laju relatif ring pada jendela tersebut; tidak membuktikan apakah clock host atau Pico yang bergeser.
 - Kehilangan satu paket 48 frame (baris `usb_rx_bytes/s=287712`) dilaporkan tiap sekitar 8 detik. Enam underrun yang dikaitkan pengguna dengan drift terjadi pada iterasi 95, 144, 200, 257, 323, dan 379; jaraknya sekitar 49–57 detik.
-- Tiga underrun lain (iterasi 104, 297, 300) bertepatan dengan turunnya `usb_rx_bytes/s` ke `282816`/`283104`, atau kekurangan 864/816 frame (17–18 paket, sekitar 17–18 ms), dan `ring_fill_min=0`. Ring prefill 384 frame (8 ms) tidak menahan lubang data sebesar itu dalam uji tersebut.
+- Tiga underrun lain (iterasi 104, 297, 300) bertepatan dengan turunnya `usb_rx_bytes/s` ke `282816`/`283104`, atau kekurangan 864/816 frame (17–18 paket, sekitar 17–18 ms), dan `ring_fill_min=0`. Ring prefill 384 frame (8 ms) tidak menahan lubang data sebesar itu dalam uji tersebut. Commit buffer berikutnya menaikkan prefill menjadi 1536 frame (32 ms); ketahanan terhadap lubang serupa belum diuji.
 - `usb_unexpected_pkt_sizes` naik dari 0 ke 11. Pengguna mendapati sisa 4 byte setelah membagi panjang dengan 6 byte/frame; ukuran paket aktual belum diketahui dan perlu dicatat langsung oleh telemetri.
 - **Hasil mendengar audio: belum dilaporkan.** Angka, urutan peristiwa, dan kesimpulan di atas adalah laporan pengguna dari UART, bukan pengukuran independen atau verifikasi kualitas audio.
 
@@ -232,7 +230,7 @@ Dicetak setiap 1 detik dari `main.c` setelah pembacaan snapshot atomik (seperti 
 1. **Commit 1 — `feat(audio): add lock-free SPSC frame ring buffer and i2s_pack_frame`:** modul ring buffer statis `1024` frame, fungsi tunggal `i2s_pack_frame()`, konstanta `OUTPUT_ATTEN_DB = -20`, serta fade-in/out Q15; belum dipakai jalur audio.
 2. **Commit 2 — `feat(usb): drain UAC2 OUT packets in tud_audio_rx_done_isr and track lifecycle`:** sambungkan `tud_audio_rx_done_isr()`, `alt=0/1`, `SET_CUR` rate, `unmount/suspend/resume`, dan telemetri USB/ring. Konsumen sementara berada di DMA IRQ: meminta 48 frame per blok, membuang sampel, dan menghitung underrun virtual; keluaran nada/senyap I2S tidak berubah. Ukur `max_irq_us` melalui telemetri setelah perubahan. **Berhenti, push, laporkan; pengguna menguji aliran USB.**
 3. **Commit 3 — `feat(i2s): consume USB ring in DMA IRQ at fixed 48 kHz`:** integrasikan konsumsi ring di `DMA_IRQ_0`, matikan nada uji saat `alt=1` pertama, fade-in, atenuasi, urutan kanan-kiri melalui `i2s_pack_frame`, serta telemetri `underruns`, `slips`, `atten_db`, `state`; hapus konsumen sementara. **Berhenti, push, laporkan.**
-3b. **Commit 3b — `feat(i2s): add slow ring-fill rate trim`:** setelah hasil uji commit 3, tambahkan EMA `ring_fill - 384`, konstanta waktu beberapa detik, batas `RATE_TRIM_MAX_PPM = 400`, dither pembagi, penanganan trim saat PREFILL/underrun, dan telemetri `rate_trim_ppm`. **Rencana; belum dikerjakan.**
+3b. **Commit 3b — `feat(i2s): add slow ring-fill rate trim`:** setelah pengguna melaporkan hasil tes buffer 4096, tambahkan EMA `ring_fill - 1536`, konstanta waktu beberapa detik, batas `RATE_TRIM_MAX_PPM = 400`, dither pembagi, penanganan trim saat PREFILL/underrun, dan telemetri `rate_trim_ppm`. **Rencana; belum dikerjakan.**
 4. **Commit 4 — `feat(i2s): add 44.1 kHz static divider dithering`:** dukungan 44,1 kHz dengan dithering statis dua nilai dan penggantian rate saat berjalan. **Berhenti, push, laporkan.**
 5. **Commit 5 — `docs: record stage 3b build and test checklist`:** pembaruan `firmware/README.md`, `docs/PROGRESS.md`, `docs/HANDOVER.md`, dan `docs/KNOWLEDGE.md`; status hanya **terbuild; belum dites di perangkat** kecuali ada laporan pengguna.
 
@@ -251,7 +249,7 @@ Commit 3 memakai fixed divider tanpa trim; trim hanya direncanakan untuk commit 
 - **Hasil yang dilaporkan pengguna (2026-12-09, 80 detik):** `usb_rx_bytes/s=288000` saat memutar dan `0` saat idle; `usb_unexpected_pkt_sizes=0`, `overruns=0`, `txstall=0`, `dma_blocks=1000/s`, `max_irq_us=13` (17 pada detik pertama). Byte rate `287712` dan kurang 48 frame muncul tepat per 8 detik sebanyak tiga kali; `virtual_underruns` mengelompok setiap sekitar 8–9 detik. Temuan ini laporan pengguna, bukan pengukuran independen dan belum merupakan tes audio USB ke DAC.
 
 - **(a) Nada uji dari Windows:** putar sinus 1 kHz / 2 kHz pada `48 kHz`, lalu ganti ke `44,1 kHz`; verifikasi kanal kiri/kanan benar dan nada terdengar bersih.
-- **(b) Musik 30 menit:** dengarkan dengan telinga dan simpan log UART 30 menit; pastikan `txstall=0`, `underruns=0`, `overruns=0`, dan `ring_fill_min/max` stabil di sekitar target `384` frame.
+- **(b) Musik 3 menit (buffer 4096):** simpan log UART; periksa gap USB, bin paket anomali, `ring_fill_min/max`, `underruns`, `txstall`, dan `max_irq_us`. Catat terpisah apakah audio terdengar dan apakah ada klik/putus; jangan menganggap hasil sebelum laporan pengguna.
 - **(c) Ganti rate saat memutar:** ubah format Windows antara `48 kHz` dan `44,1 kHz` saat audio berjalan; pastikan tidak ada crash, stall, atau letupan keras.
 - **(d) Mulai/berhenti 20 kali:** play/pause/seek 20 kali berturut-turut; periksa transisi `alt=1`/`alt=0` dan fade-in/out tanpa bunyi letupan (*pop/click*).
 - **(e) Regresi fitur lain saat streaming:** uji echo CDC, tampilan OLED, dan penekanan 4 tombol (`UP/DOWN/OK/BACK`) bersamaan dengan audio USB mengalir; pantau `oled_flush_max_us` dan pastikan `underruns=0`.
@@ -285,7 +283,7 @@ Commit 3 memakai fixed divider tanpa trim; trim hanya direncanakan untuk commit 
 - Uji commit 3, 2026-12-09, log UART 390 detik: ring turun 336 frame (`384` ke `48`) dalam ~57 s (`~6 frame/s`, sekitar 125 ppm relatif), enam underrun yang dikaitkan dengan drift, dan tiga lubang host 17–18 ms yang bertepatan dengan `ring_fill_min=0`. `usb_unexpected_pkt_sizes` naik 0→11. Seluruhnya LAPORAN PENGGUNA; audio terdengar belum dilaporkan, dan sumber clock serta ukuran paket abnormal belum diketahui.
 
 ### Asumsi desain
-- USB host mengirim paket isochronous setiap 1 ms dengan jitter yang dapat ditampung oleh headroom target `384` frame (~8 ms) dan kapasitas total `1024` frame (~21 ms).
+- USB host mengirim paket isochronous setiap 1 ms; prefill `1536` frame (~32 ms) dan kapasitas total `4096` frame (~85,3 ms) ditujukan untuk memberi headroom terhadap jeda data. Ketahanan nyata terhadap pola jitter host masih perlu diuji di perangkat.
 - Estimasi trim nominal sekitar 125 ppm dan penggunaan divider 6250/6251 adalah perencanaan dari laporan pengguna, belum diuji atau diterapkan.
 - Perkiraan sideband sekitar `-50` hingga `-60 dB` pada nada 10 kHz akibat dithering per blok 1 ms adalah perkiraan kasar, bukan pengukuran; dampak aktual belum terverifikasi.
 

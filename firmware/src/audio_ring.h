@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define AUDIO_RING_CAPACITY 1024u
+#define AUDIO_RING_CAPACITY 4096u
 
 typedef struct {
     int32_t left;
