@@ -39,7 +39,7 @@ def main():
 
     try:
         with out_path.open("w", encoding="utf-8", newline="") as log_file:
-            with serial.Serial(args.port, timeout=1) as port:
+            with serial.Serial(args.port, baudrate=115200, timeout=1) as port:
                 deadline = time.monotonic() + args.seconds
                 while time.monotonic() < deadline:
                     raw = port.readline()

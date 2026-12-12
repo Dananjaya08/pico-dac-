@@ -32,3 +32,7 @@ disalin identik ke `.github/copilot-instructions.md`.
 - `main` adalah cabang stabil. Eksperimen dikerjakan pada cabang tersendiri.
 - Klaim perangkat keras RP2350 hanya boleh dibuat dengan bukti yang sesuai;
   pinout dan wiring saat ini belum terverifikasi.
+- Jika nama telemetri di firmware berubah, perbarui
+  `tools/summarize_log.py` dan tes-nya di commit yang sama.
+- Panduan alat bantu: [docs/TOOLS.md](https://github.com/Dananjaya08/pico-dac-/blob/tools/log-tools/docs/TOOLS.md)
+  dan [docs/WORKFLOW.md](https://github.com/Dananjaya08/pico-dac-/blob/tools/log-tools/docs/WORKFLOW.md).
