@@ -9,6 +9,33 @@ include(pico_sdk_import.cmake)
 
 project(pico_dac_stage3a C CXX ASM)
 
+find_package(Git QUIET)
+set(FW_GIT_SHA "unknown")
+if (GIT_FOUND)
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" rev-parse --short HEAD
+        WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/.."
+        RESULT_VARIABLE FW_GIT_REV_RESULT
+        OUTPUT_VARIABLE FW_GIT_REV
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+    )
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" status --porcelain --untracked-files=no
+        WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/.."
+        RESULT_VARIABLE FW_GIT_STATUS_RESULT
+        OUTPUT_VARIABLE FW_GIT_STATUS
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+    )
+    if (FW_GIT_REV_RESULT EQUAL 0 AND FW_GIT_STATUS_RESULT EQUAL 0 AND FW_GIT_REV)
+        set(FW_GIT_SHA "${FW_GIT_REV}")
+        if (FW_GIT_STATUS)
+            string(APPEND FW_GIT_SHA "-dirty")
+        endif ()
+    endif ()
+endif ()
+
 if (NOT PICO_SDK_VERSION_STRING STREQUAL "2.3.1")
     message(FATAL_ERROR "Pico SDK 2.3.1 is required; found ${PICO_SDK_VERSION_STRING}")
 endif ()
@@ -42,6 +69,8 @@ add_executable(pico_dac_stage3a
     src/usb_descriptors.c
     src/usb_device.c
 )
+
+target_compile_definitions(pico_dac_stage3a PRIVATE FW_GIT_SHA=\"${FW_GIT_SHA}\")
 
 target_link_libraries(pico_dac_stage3a
     hardware_dma

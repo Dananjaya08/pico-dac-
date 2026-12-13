@@ -10,7 +10,7 @@ SCRIPT = ROOT / "tools" / "summarize_log.py"
 
 
 def make_log():
-    lines = []
+    lines = ["Pico DAC USB and I2S tone initialized fw=test-build"]
     frames_total = 0
     underruns = 0
     state = "PREFILL"
@@ -45,7 +45,7 @@ def make_log():
             state = "RUN"
 
         lines.append(
-            f"iteration={iteration} clk_sys=150000000 Hz "
+            f"iteration={iteration} fw=test-build clk_sys=150000000 Hz "
             f"uptime_ms={iteration * 1000 + 21} oled_flush_max_us=3489"
         )
         lines.append(
@@ -61,27 +61,63 @@ def make_log():
 
 
 class SummarizeLogTests(unittest.TestCase):
-    def test_synthetic_stream_classifies_gaps_and_drift(self):
+    def run_summarizer(self, text):
         with tempfile.TemporaryDirectory() as temp_dir:
             log_path = Path(temp_dir) / "synthetic.log"
-            log_path.write_text(make_log(), encoding="utf-8")
-            result = subprocess.run(
+            log_path.write_text(text, encoding="utf-8")
+            return subprocess.run(
                 [sys.executable, str(SCRIPT), str(log_path)],
                 check=True,
                 capture_output=True,
                 text=True,
-            )
+            ).stdout
+
+    def test_synthetic_stream_classifies_gaps_and_drift(self):
+        output = self.run_summarizer(make_log())
 
         for expected in (
             "rekaman: 200 detik",
             "frame/detik normal: 48000",
+            "firmware: test-build",
             "LUBANG HOST",
             "DRIFT",
             "-125 ppm",
             "lubang >= 2 paket",
         ):
             with self.subTest(output=expected):
-                self.assertIn(expected, result.stdout)
+                self.assertIn(expected, output)
+        self.assertNotIn("PERINGATAN", output)
+
+    def test_multiple_firmware_values_warn(self):
+        log = (
+            "Pico DAC USB and I2S tone initialized fw=build-a\n"
+            "iteration=1 fw=build-a usb_frames_total=0\n"
+            "iteration=2 fw=build-b usb_frames_total=48000\n"
+        )
+
+        output = self.run_summarizer(log)
+
+        self.assertIn("firmware: build-a, build-b", output)
+        self.assertIn("PERINGATAN:", output)
+        self.assertIn("lebih dari satu firmware", output)
+
+    def test_non_monotonic_iterations_warn_with_jump_count(self):
+        iterations = list(range(1, 51)) + list(range(20, 31))
+        log = "".join(
+            f"iteration={iteration} fw=build-a usb_frames_total={index * 48000}\n"
+            for index, iteration in enumerate(iterations)
+        )
+
+        output = self.run_summarizer(log)
+
+        self.assertIn("PERINGATAN: iteration tidak monoton naik", output)
+        self.assertIn("jumlah lompatan=1", output)
+
+    def test_clean_log_has_no_warnings(self):
+        output = self.run_summarizer(make_log())
+
+        self.assertIn("firmware: test-build", output)
+        self.assertNotIn("PERINGATAN", output)
 
 
 if __name__ == "__main__":

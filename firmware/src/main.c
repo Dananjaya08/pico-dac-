@@ -14,6 +14,10 @@
 #include "oled.h"
 #include "oled_ui.h"
 
+#ifndef FW_GIT_SHA
+#define FW_GIT_SHA "unknown"
+#endif
+
 #define INDICATOR_GPIO 15u
 
 int main(void)
@@ -37,7 +41,7 @@ int main(void)
 
     const bool i2s_started = i2s_tone_init();
     if (i2s_started) {
-        printf("Pico DAC USB and I2S tone initialized\r\n");
+        printf("Pico DAC USB and I2S tone initialized fw=%s\r\n", FW_GIT_SHA);
     } else {
         printf(
             "I2S initialization failed: clk_sys=%" PRIu32
@@ -76,12 +80,14 @@ int main(void)
             ++iteration;
 
             printf("iteration=%" PRIu32
+                   " fw=%s"
                    " clk_sys=%" PRIu32 " Hz"
                    " clk_usb=%" PRIu32 " Hz"
                    " clk_peri=%" PRIu32 " Hz"
                    " uptime_ms=%llu"
                    " oled_flush_max_us=%" PRIu32 "\r\n",
                    iteration,
+                   FW_GIT_SHA,
                    clock_get_hz(clk_sys),
                    clock_get_hz(clk_usb),
                    clock_get_hz(clk_peri),

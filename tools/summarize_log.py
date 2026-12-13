@@ -11,13 +11,27 @@ def conv(v):
     return v.rstrip(',')
 
 recs, cur = [], None
+firmware_versions = []
 for line in open(sys.argv[1], errors='replace'):
     for k, v in tok.findall(line):
+        if k == 'fw' and v not in firmware_versions:
+            firmware_versions.append(v)
         if k == 'iteration':
             cur = {}
             recs.append(cur)
         if cur is not None:
             cur[k] = conv(v)
+
+if firmware_versions:
+    print(f"firmware: {', '.join(firmware_versions)}")
+    if len(firmware_versions) > 1:
+        print(
+            f"PERINGATAN: ditemukan {len(firmware_versions)} nilai fw= "
+            f"(lebih dari satu firmware dalam log)"
+        )
+else:
+    print("firmware: tidak ditemukan")
+    print("PERINGATAN: tidak ditemukan nilai fw= dalam log")
 
 if not recs:
     print('tidak ada data iteration=')
@@ -28,6 +42,18 @@ def val(r, k):
     return v if isinstance(v, int) else None
 
 n = len(recs)
+iteration_values = [val(r, 'iteration') for r in recs]
+iteration_jumps = sum(
+    1
+    for previous, current in zip(iteration_values, iteration_values[1:])
+    if previous is not None and current is not None and current <= previous
+)
+if iteration_jumps:
+    print(
+        "PERINGATAN: iteration tidak monoton naik; "
+        f"jumlah lompatan={iteration_jumps}"
+    )
+
 fr = [val(r, 'usb_frames_total') for r in recs]
 d = [None] + [(fr[i] - fr[i-1]) if fr[i] is not None and fr[i-1] is not None else None
               for i in range(1, n)]
