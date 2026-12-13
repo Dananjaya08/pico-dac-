@@ -1,5 +1,6 @@
 """Memeriksa tautan Markdown lokal dan melaporkan klaim untuk tinjauan manual."""
 
+from difflib import unified_diff
 import re
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -10,6 +11,24 @@ LINK_RE = re.compile(r"(?<!!)\[[^\]]*\]\((.*?)\)")
 REFERENCE_RE = re.compile(r"^\s*\[(?!\^)[^\]]+\]:\s*(\S+)", re.MULTILINE)
 LINE_ANCHOR_RE = re.compile(r"^L(\d+)$")
 CLAIM_RE = re.compile(r"\b(?:lulus|terverifikasi|berfungsi|aman)\b", re.IGNORECASE)
+
+
+def instruction_parity_diff(root=None):
+    if root is None:
+        root = ROOT
+    agents_path = root / "AGENTS.md"
+    copy_path = root / ".github" / "copilot-instructions.md"
+    agents = agents_path.read_text(encoding="utf-8", errors="replace")
+    copy = copy_path.read_text(encoding="utf-8", errors="replace")
+    normalized_copy = copy.replace("../docs/", "docs/")
+    return list(
+        unified_diff(
+            agents.splitlines(keepends=True),
+            normalized_copy.splitlines(keepends=True),
+            fromfile="AGENTS.md",
+            tofile=".github/copilot-instructions.md (normalized)",
+        )
+    )
 
 
 def markdown_files():
@@ -77,8 +96,12 @@ def main():
 
     for problem in broken:
         print(f"BROKEN {problem}")
+    parity_diff = instruction_parity_diff()
+    if parity_diff:
+        print("INSTRUCTION PARITY ERROR: AGENTS.md differs from its .github copy")
+        print("".join(parity_diff), end="")
     print(f"tautan relatif rusak: {len(broken)}")
-    return 1 if broken else 0
+    return 1 if broken or parity_diff else 0
 
 
 if __name__ == "__main__":

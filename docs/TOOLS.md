@@ -73,8 +73,11 @@ python tools/check_docs.py
 
 Pemeriksa memvalidasi tautan relatif dan jangkar baris `#L<n>` dalam seluruh
 file Markdown repo, kecuali `docs/legacy-esp32/` yang tautannya berasal dari
-struktur historis. Ia mencetak klaim yang memuat kata “lulus”,
+struktur historis. Ia juga memverifikasi bahwa `AGENTS.md` dan
+`.github/copilot-instructions.md` cocok setelah awalan `../docs/` pada salinan
+`.github` dinormalisasi menjadi `docs/`; perbedaan lainnya dicetak dan
+menghasilkan kode keluar non-zero. Ia mencetak klaim yang memuat kata “lulus”,
 “terverifikasi”, “berfungsi”, atau “aman” untuk tinjauan manual. Klaim tersebut
 hanya dilaporkan, tidak dinilai atau diubah. Kode keluar `0` berarti tidak
-ditemukan tautan relatif rusak; klaim yang dilaporkan tidak mengubah kode
-keluar.
+ditemukan tautan relatif rusak maupun perbedaan instruksi; klaim yang
+dilaporkan tidak mengubah kode keluar.
