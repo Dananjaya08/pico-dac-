@@ -21,8 +21,10 @@ static volatile uint32_t usb_gap_max_us;
 static volatile uint32_t usb_gaps_over_2ms;
 static volatile uint16_t usb_last_unexpected_size;
 static volatile uint32_t usb_unexpected_by_size[USB_UNEXPECTED_SIZE_BIN_COUNT];
+static volatile uint32_t usb_stream_generation;
 static uint32_t usb_last_rx_callback_us;
 static bool usb_have_previous_rx_callback;
+static uint32_t usb_rx_generation_seen;
 
 static void record_unexpected_packet_size(uint16_t size)
 {
@@ -198,6 +200,12 @@ bool tud_audio_rx_done_isr(
     (void)rhport;
     (void)ep_out;
 
+    const uint32_t stream_generation = usb_stream_generation;
+    if (stream_generation != usb_rx_generation_seen) {
+        usb_rx_generation_seen = stream_generation;
+        usb_have_previous_rx_callback = false;
+    }
+
     const uint32_t callback_time_us = time_us_32();
     if (usb_have_previous_rx_callback) {
         const uint32_t gap_us = callback_time_us - usb_last_rx_callback_us;
@@ -276,9 +284,11 @@ bool tud_audio_set_itf_cb(
     }
 
     if (alternate_setting == 0u) {
+        ++usb_stream_generation;
         audio_stream_is_active = false;
         audio_ring_request_flush();
     } else {
+        ++usb_stream_generation;
         audio_ring_request_flush();
         audio_stream_is_active = true;
     }
@@ -308,6 +318,7 @@ void tud_mount_cb(void)
 
 void tud_umount_cb(void)
 {
+    ++usb_stream_generation;
     audio_stream_is_active = false;
     audio_ring_request_flush();
     printf("USB unmount\r\n");
@@ -315,6 +326,7 @@ void tud_umount_cb(void)
 
 void tud_suspend_cb(bool remote_wakeup_en)
 {
+    ++usb_stream_generation;
     audio_stream_is_active = false;
     audio_ring_request_flush();
     printf("USB suspend remote_wakeup=%u\r\n", remote_wakeup_en ? 1u : 0u);
