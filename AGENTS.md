@@ -34,5 +34,6 @@ disalin identik ke `.github/copilot-instructions.md`.
   pinout dan wiring saat ini belum terverifikasi.
 - Jika nama telemetri di firmware berubah, perbarui
   `tools/summarize_log.py` dan tes-nya di commit yang sama.
-- Panduan alat bantu: [docs/TOOLS.md](https://github.com/Dananjaya08/pico-dac-/blob/tools/log-tools/docs/TOOLS.md)
-  dan [docs/WORKFLOW.md](https://github.com/Dananjaya08/pico-dac-/blob/tools/log-tools/docs/WORKFLOW.md).
+- Panduan alat bantu: [docs/TOOLS.md](docs/TOOLS.md)
+  dan [docs/WORKFLOW.md](docs/WORKFLOW.md).
+- Salinan .github/copilot-instructions.md identik dengan AGENTS.md kecuali awalan ../ pada tautan relatif.
