@@ -47,6 +47,10 @@ checklist tes ada di [firmware/README.md](../firmware/README.md).
   dan daftar pertanyaan/tes yang belum dijawab.
 - [`firmware/`](../firmware/) — firmware tahap 1/2 dan implementasi nada uji
   eksperimen tahap 3a.
+- [`tools/`](../tools/) — skrip untuk meringkas log UART, merekam log serial,
+  dan memeriksa tautan/claim dalam dokumentasi.
+- [`TOOLS.md`](TOOLS.md) dan [`WORKFLOW.md`](WORKFLOW.md) — panduan penggunaan
+  alat bantu dan alur kerja Claude/Gemini/Copilot.
 
 Tautan relatif di dalam docs/legacy-esp32/ berasal dari struktur repo lama dan tidak dipelihara.
 

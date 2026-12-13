@@ -6,3 +6,4 @@ obj/
 *.uf2
 *.elf
 .DS_Store
+logs/
