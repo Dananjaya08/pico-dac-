@@ -428,3 +428,20 @@ bersumber dari instruksi pengguna tanggal 2026-12-07.
     membuktikan apakah jam host atau Pico yang bergeser. Hasil mendengar audio
     belum dilaporkan. Ring 384 frame (8 ms) tidak cukup menahan lubang
     17–18 ms yang dilaporkan.
+
+12. **Playback Android 44,1 kHz tersendat (laporan pengguna, 2026-12-10).**
+    Pengguna melaporkan pemutaran musik 44,1 kHz melalui USB exclusive di
+    Android tersendat dan merekam log UART sekitar 400 detik; segmen dimulai
+    pada 44,1 kHz dan berakhir pada 48 kHz. Isi log belum dianalisis secara
+    independen. Pembacaan kode pada `e724ceb` menunjukkan USB menerima kedua
+    rate, tetapi `current_sample_rate` USB berawal 44,1 kHz sedangkan divider
+    PIO I2S diinisialisasi tetap untuk 48 kHz dan tidak berubah saat `SET_CUR`.
+    Ini mendukung **hipotesis** ketidakcocokan laju: I2S mengonsumsi 48.000
+    frame/s saat USB memasok 44.100 frame/s, selisih teoritis 3.900 frame/s.
+    Bila suplai USB benar-benar 44,1 kHz, tanda yang diharapkan pada segmen
+    tersebut adalah `usb_rx_bytes/s` sekitar `264600` dan kenaikan underrun
+    sekitar 2–3 per detik setelah prefill habis. Angka ini adalah prediksi
+    dari laju dan ring 1536 frame, **bukan hasil yang diamati dari log**.
+    **Status bukti:** gejala dan log 400 detik adalah LAPORAN PENGGUNA;
+    mekanisme adalah hipotesis dari kode, belum dikonfirmasi melalui log atau
+    pengukuran independen. Jalur I2S 44,1 kHz belum didukung pada commit ini.

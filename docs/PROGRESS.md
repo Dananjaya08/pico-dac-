@@ -24,6 +24,18 @@
 - Dokumen ini memisahkan status desain, build, dan tes perangkat; tidak ada
   fitur target yang dinyatakan berfungsi.
 
+### Temuan playback USB 44,1 kHz (laporan pengguna, 2026-12-10)
+
+Pemutaran musik 44,1 kHz melalui Android USB exclusive dilaporkan tersendat.
+Pengguna merekam log UART sekitar 400 detik, dimulai pada 44,1 kHz dan berakhir
+pada 48 kHz; isi log belum diverifikasi independen. Pada kode `e724ceb`, USB
+menerima 44,1/48 kHz, tetapi I2S tetap memakai divider 48 kHz setelah boot dan
+`SET_CUR` belum mengganti clock I2S. Ketidakcocokan laju ini adalah hipotesis
+berdasarkan kode, bukan penyebab yang dibuktikan oleh log. Jalur I2S 44,1 kHz
+belum didukung. Jika suplai USB benar-benar 44,1 kHz, `usb_rx_bytes/s` sekitar
+`264600` dan 2–3 underrun per detik adalah tanda yang diharapkan, bukan hasil
+yang sudah diamati.
+
 ## Roadmap
 
 1. Riset port: SDK/stack USB, PIO I2S, DMA, clocking, debug, dan validasi
