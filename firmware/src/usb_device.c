@@ -3,6 +3,7 @@
 
 #include "audio_ring.h"
 #include "hardware/sync.h"
+#include "i2s_tone.h"
 #include "pico/time.h"
 #include "tusb.h"
 #include "usb_descriptors.h"
@@ -10,7 +11,6 @@
 
 #define AUDIO_FRAME_BYTES 6u
 
-static uint32_t current_sample_rate = 44100;
 static uint8_t audio_rx_packet[CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX];
 static volatile bool audio_stream_is_active;
 static volatile uint64_t usb_rx_bytes_total;
@@ -74,13 +74,13 @@ static bool audio_clock_get_request(
     if (selector == AUDIO20_CS_CTRL_SAM_FREQ) {
         if (request->bRequest == AUDIO20_CS_REQ_CUR) {
             audio20_control_cur_4_t current = {
-                .bCur = (int32_t)tu_htole32(current_sample_rate),
+                .bCur = (int32_t)tu_htole32(i2s_tone_sample_rate_hz()),
             };
             const bool queued = tud_audio_buffer_and_schedule_control_xfer(
                 rhport, request, &current, sizeof(current));
             printf(
                 "USB rate GET_CUR current=%" PRIu32 " response=%s\r\n",
-                current_sample_rate,
+                i2s_tone_sample_rate_hz(),
                 queued ? "queued" : "failed");
             return queued;
         }
@@ -146,14 +146,13 @@ static bool audio_clock_set_request(
         tu_le32toh((uint32_t)current->bCur);
     printf("USB rate SET requested=%" PRIu32 "\r\n", requested);
 
-    if (!supported_sample_rate(requested)) {
+    if (!supported_sample_rate(requested) ||
+        !i2s_tone_request_sample_rate(requested)) {
         printf("USB rate SET rejected=%" PRIu32 "\r\n", requested);
         return false;
     }
 
-    current_sample_rate = requested;
-    audio_ring_request_flush();
-    printf("USB rate SET accepted=%" PRIu32 "\r\n", current_sample_rate);
+    printf("USB rate SET accepted=%" PRIu32 "\r\n", requested);
     return true;
 }
 

@@ -22,5 +22,6 @@ uint32_t audio_ring_fill_snapshot(void);
 /* Requesters may set this flag; only DMA IRQ may consume and clear it. */
 void audio_ring_request_flush(void);
 bool audio_ring_consume_flush_from_dma_irq(void);
+void audio_ring_flush_from_dma_irq(void);
 
 #endif

@@ -64,7 +64,9 @@ Seluruh hasil berikut adalah **LAPORAN PENGGUNA (bukan pengukuran dengan alat)**
 
 ### Keputusan desain nada uji
 
-- Hanya 48 kHz; 44,1 kHz ditunda. `BCK=64*Fs=3,072 MHz`; state machine
+- Pada tahap 3a hanya 48 kHz; 44,1 kHz ditunda. Branch tahap 3b kini
+  mengimplementasikan perpindahan 44,1/48 kHz; build berhasil, tetapi belum
+  diverifikasi di perangkat. `BCK=64*Fs=3,072 MHz`; state machine
   berjalan rata-rata 6,144 MHz (`2*BCK`), dua instruksi PIO per bit clock.
 - Pilihan `clk_sys=150 MHz` dan divider `24+106/256` tepat secara rata-rata:
   `150000000*256/6144000=6250`; periode frame adalah 3125 siklus `clk_sys`.
@@ -444,4 +446,6 @@ bersumber dari instruksi pengguna tanggal 2026-12-07.
     dari laju dan ring 1536 frame, **bukan hasil yang diamati dari log**.
     **Status bukti:** gejala dan log 400 detik adalah LAPORAN PENGGUNA;
     mekanisme adalah hipotesis dari kode, belum dikonfirmasi melalui log atau
-    pengukuran independen. Jalur I2S 44,1 kHz belum didukung pada commit ini.
+    pengukuran independen. Pada baseline `e724ceb`, jalur I2S 44,1 kHz belum
+    didukung; branch tahap 3b kini memiliki implementasi yang terbuild, tetapi
+    perpindahan rate dan playback 44,1 kHz belum diuji di perangkat.

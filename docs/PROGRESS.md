@@ -13,7 +13,8 @@
 - Nada uji I2S 48 kHz tahap 3a (`main` @ `29d5dda`, setelah perbaikan
   `42eabe9ba4613594a850f936cc2743d4e0d89208`): **lulus di perangkat (laporan
   pengguna): nada kiri 1 kHz dan kanan 2 kHz, tes 10 menit tanpa underrun**.
-  Audio USB ke DAC (tahap 3b) belum dikerjakan.
+  Branch tahap 3b kini memiliki jalur audio USB-ke-DAC dan perpindahan rate
+  I2S 44,1/48 kHz yang terbuild; pengujian perangkat tahap 3b belum dilakukan.
 - Tahap OLED + tombol pada branch `fw/stage-oled-buttons` (`134aca4` /
   commit kode `29ad9e84c76061b0f02e0cb49eb2a06852e5540f`): **lulus di
   perangkat (laporan pengguna)** pada 2026-12-10 (bukan pengukuran dengan
@@ -32,9 +33,11 @@ pada 48 kHz; isi log belum diverifikasi independen. Pada kode `e724ceb`, USB
 menerima 44,1/48 kHz, tetapi I2S tetap memakai divider 48 kHz setelah boot dan
 `SET_CUR` belum mengganti clock I2S. Ketidakcocokan laju ini adalah hipotesis
 berdasarkan kode, bukan penyebab yang dibuktikan oleh log. Jalur I2S 44,1 kHz
-belum didukung. Jika suplai USB benar-benar 44,1 kHz, `usb_rx_bytes/s` sekitar
-`264600` dan 2–3 underrun per detik adalah tanda yang diharapkan, bukan hasil
-yang sudah diamati.
+belum didukung pada baseline `e724ceb`. Implementasi branch tahap 3b kini
+mengganti divider I2S saat `SET_CUR`; hasil build bersih berhasil, tetapi
+belum diuji di perangkat. Jika menguji build baseline tanpa perubahan itu,
+`usb_rx_bytes/s` sekitar `264600` dan 2–3 underrun per detik adalah tanda yang
+diharapkan, bukan hasil yang sudah diamati.
 
 ## Roadmap
 

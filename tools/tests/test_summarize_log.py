@@ -51,11 +51,27 @@ def make_log():
         lines.append(
             f"i2s_rate=48000 Hz dma_blocks=1000/s max_irq_us=37 txstall=0 "
             f"fifo_words=8 tone_active=0 ring_fill_min={max(0, fill - 5)} "
-            f"ring_fill_max={fill} underruns={underruns} state={state} atten_db=-20"
+            f"ring_fill_max={fill} ring_fill={fill} underruns={underruns} "
+            f"state={state} atten_db=-20"
         )
         lines.append(
             f"usb_rx_bytes/s={frame_delta * 6} usb_frames_total={frames_total} "
             f"usb_unexpected_pkt_sizes=0 overruns=0"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def make_rate_transition_log():
+    lines = ["Pico DAC USB and I2S tone initialized fw=rate-test"]
+    frames_total = 0
+    for iteration in range(1, 241):
+        rate_hz = 44100 if iteration <= 120 else 48000
+        frames_total += rate_hz
+        lines.append(f"iteration={iteration} fw=rate-test")
+        lines.append(
+            f"rate_hz={rate_hz} usb_rx_bytes/s={rate_hz * 6} "
+            f"usb_frames_total={frames_total} underruns=0 state=2 "
+            f"ring_fill={384 + iteration}"
         )
     return "\n".join(lines) + "\n"
 
@@ -76,13 +92,12 @@ class SummarizeLogTests(unittest.TestCase):
         output = self.run_summarizer(make_log())
 
         for expected in (
-            "rekaman: 200 detik",
+            "rekaman: 200 detik/status",
             "frame/detik normal: 48000",
             "firmware: test-build",
-            "LUBANG HOST",
-            "DRIFT",
-            "-125 ppm",
-            "lubang >= 2 paket",
+            ">=2 paket hilang: 1",
+            "perkiraan drift ring:",
+            "-125.0 ppm",
         ):
             with self.subTest(output=expected):
                 self.assertIn(expected, output)
@@ -99,7 +114,7 @@ class SummarizeLogTests(unittest.TestCase):
 
         self.assertIn("firmware: build-a, build-b", output)
         self.assertIn("PERINGATAN:", output)
-        self.assertIn("lebih dari satu firmware", output)
+        self.assertIn("lebih dari satu nilai firmware", output)
 
     def test_non_monotonic_iterations_warn_with_jump_count(self):
         iterations = list(range(1, 51)) + list(range(20, 31))
@@ -110,14 +125,41 @@ class SummarizeLogTests(unittest.TestCase):
 
         output = self.run_summarizer(log)
 
-        self.assertIn("PERINGATAN: iteration tidak monoton naik", output)
-        self.assertIn("jumlah lompatan=1", output)
+        self.assertIn(
+            "PERINGATAN: iteration tidak monoton naik, jumlah lompatan=1",
+            output,
+        )
 
     def test_clean_log_has_no_warnings(self):
         output = self.run_summarizer(make_log())
 
         self.assertIn("firmware: test-build", output)
         self.assertNotIn("PERINGATAN", output)
+
+    def test_rate_change_splits_analysis_into_two_segments(self):
+        output = self.run_summarizer(make_rate_transition_log())
+
+        for expected in (
+            "segmen 1: rate_hz=44100 Hz",
+            "frame/detik normal: 44100",
+            "segmen 2: rate_hz=48000 Hz",
+            "frame/detik normal: 48000",
+        ):
+            with self.subTest(output=expected):
+                self.assertIn(expected, output)
+
+    def test_rate_change_events_are_used_when_rate_field_is_absent(self):
+        log = (
+            "iteration=1 usb_frames_total=0 usb_rx_bytes/s=0\n"
+            "USB rate SET accepted=44100\n"
+            "iteration=2 usb_frames_total=44100 usb_rx_bytes/s=264600\n"
+            "iteration=3 usb_frames_total=88200 usb_rx_bytes/s=264600\n"
+        )
+
+        output = self.run_summarizer(log)
+
+        self.assertIn("segmen 1: rate_hz=44100 Hz", output)
+        self.assertIn("frame/detik normal: 44100", output)
 
 
 if __name__ == "__main__":

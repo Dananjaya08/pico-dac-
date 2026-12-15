@@ -131,14 +131,21 @@ int main(void)
                 previous_dma_blocks = stats.dma_blocks;
                 last_tone_active = stats.tone_active;
                 printf(
-                    "i2s_rate=%u Hz dma_blocks=%" PRIu32
+                    "i2s_rate=%" PRIu32 " Hz"
+                    " rate_hz=%" PRIu32
+                    " i2s_div_q8=%" PRIu32
+                    " dither_high_blocks=%" PRIu32
+                    " dma_blocks=%" PRIu32
                     "/s max_irq_us=%" PRIu32 " txstall=%" PRIu32
                     " fifo_words=%u tone_active=%u"
                     " ring_fill_min=%" PRIu32
                     " ring_fill_max=%" PRIu32
                     " underruns=%" PRIu32
                     " atten_db=%d state=%s\r\n",
-                    I2S_TONE_SAMPLE_RATE_HZ,
+                    stats.rate_hz,
+                    stats.rate_hz,
+                    stats.i2s_div_q8,
+                    stats.dither_high_blocks,
                     blocks_per_second,
                     stats.max_irq_duration_us,
                     stats.txstall_events,

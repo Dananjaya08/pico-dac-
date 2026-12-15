@@ -67,15 +67,21 @@ void audio_ring_request_flush(void)
     flush_request = 1u;
 }
 
+void audio_ring_flush_from_dma_irq(void)
+{
+    const uint32_t write_index = wr_idx;
+    __dmb();
+    rd_idx = write_index;
+    __dmb();
+}
+
 bool audio_ring_consume_flush_from_dma_irq(void)
 {
     if (flush_request == 0u) {
         return false;
     }
 
-    __dmb();
-    rd_idx = wr_idx;
-    __dmb();
+    audio_ring_flush_from_dma_irq();
     flush_request = 0u;
     __dmb();
     return true;

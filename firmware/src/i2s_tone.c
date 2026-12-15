@@ -24,6 +24,12 @@
 #define USB_DEVICE_IRQ_PRIORITY 0x80u
 #define AUDIO_RING_PREFILL_FRAMES 1536u
 
+typedef enum {
+    RATE_CHANGE_IDLE,
+    RATE_CHANGE_FADE_OUT,
+    RATE_CHANGE_APPLY,
+} rate_change_phase_t;
+
 static uint32_t silence_buffer[I2S_TONE_WORDS_PER_DMA_BUFFER];
 static uint32_t dma_buffers[I2S_DMA_CHANNEL_COUNT][I2S_TONE_WORDS_PER_DMA_BUFFER];
 static PIO const i2s_pio = pio0;
@@ -33,6 +39,9 @@ static uint dma_channels[I2S_DMA_CHANNEL_COUNT];
 static uint32_t stream_started_at_us;
 static volatile bool tone_active;
 static volatile bool tone_test_disabled;
+static volatile uint32_t audio_rate_hz = I2S_TONE_DEFAULT_SAMPLE_RATE_HZ;
+static volatile uint32_t requested_audio_rate_hz =
+    I2S_TONE_DEFAULT_SAMPLE_RATE_HZ;
 static i2s_audio_fade_t stream_fade;
 static volatile i2s_tone_state_t stream_state;
 static volatile uint32_t dma_blocks;
@@ -40,8 +49,124 @@ static volatile uint32_t max_irq_duration_us;
 static volatile uint32_t underruns;
 static volatile uint32_t ring_fill_min = UINT32_MAX;
 static volatile uint32_t ring_fill_max;
+static rate_change_phase_t rate_change_phase;
+static uint32_t divider_dither_accumulator;
+static uint32_t i2s_div_q8 = I2S_TONE_DIV_Q8_48000;
+static uint32_t dither_high_blocks;
 static uint32_t txstall_events;
 static bool initialized;
+
+static bool supported_sample_rate(uint32_t rate_hz)
+{
+    return rate_hz == 44100u || rate_hz == 48000u;
+}
+
+bool i2s_tone_request_sample_rate(uint32_t rate_hz)
+{
+    if (!supported_sample_rate(rate_hz)) {
+        return false;
+    }
+
+    __dmb();
+    requested_audio_rate_hz = rate_hz;
+    __dmb();
+    return true;
+}
+
+uint32_t i2s_tone_sample_rate_hz(void)
+{
+    return audio_rate_hz;
+}
+
+static uint32_t next_44100_divider_q8(void)
+{
+    divider_dither_accumulator += I2S_TONE_DIV_Q8_44100_REMAINDER;
+    if (divider_dither_accumulator >= 44100u) {
+        divider_dither_accumulator -= 44100u;
+        ++dither_high_blocks;
+        return I2S_TONE_DIV_Q8_44100_HIGH;
+    }
+
+    return I2S_TONE_DIV_Q8_44100_LOW;
+}
+
+static void set_i2s_divider_q8(uint32_t divider)
+{
+    pio_sm_set_clkdiv_int_frac8(
+        i2s_pio, i2s_sm, divider >> 8, (uint8_t)divider);
+    i2s_div_q8 = divider;
+}
+
+static void advance_i2s_divider(void)
+{
+    if (audio_rate_hz == 44100u) {
+        set_i2s_divider_q8(next_44100_divider_q8());
+    }
+}
+
+static void apply_audio_rate_from_dma_irq(uint32_t rate_hz)
+{
+    divider_dither_accumulator = 0u;
+    if (rate_hz == I2S_TONE_DEFAULT_SAMPLE_RATE_HZ) {
+        set_i2s_divider_q8(I2S_TONE_DIV_Q8_48000);
+    } else {
+        set_i2s_divider_q8(next_44100_divider_q8());
+    }
+    audio_rate_hz = rate_hz;
+}
+
+static void fill_rate_change_fade_out(
+    uint32_t channel_index,
+    bool audio_stream_active)
+{
+    uint32_t *const buffer = dma_buffers[channel_index];
+    for (uint word = 0; word < I2S_TONE_WORDS_PER_DMA_BUFFER; ++word) {
+        buffer[word] = 0u;
+    }
+
+    if (audio_stream_active && stream_state == I2S_TONE_STATE_RUN) {
+        uint32_t frames = audio_ring_fill_snapshot();
+        if (frames > I2S_TONE_FRAMES_PER_DMA_BUFFER) {
+            frames = I2S_TONE_FRAMES_PER_DMA_BUFFER;
+        }
+
+        const uint32_t initial_level = stream_fade.level_q15;
+        for (uint32_t frame_index = 0; frame_index < frames; ++frame_index) {
+            audio_frame_t frame;
+            if (!audio_ring_pop_from_dma_irq(&frame)) {
+                break;
+            }
+
+            const uint32_t fade_level =
+                (initial_level * (frames - frame_index - 1u)) / frames;
+            i2s_pack_frame(
+                i2s_audio_scale_sample(frame.left, fade_level),
+                i2s_audio_scale_sample(frame.right, fade_level),
+                &buffer[frame_index * I2S_TONE_WORDS_PER_FRAME]);
+        }
+    } else if (!audio_stream_active && !tone_test_disabled && tone_active) {
+        i2s_tone_fill_dma_buffer(buffer);
+        for (uint32_t frame_index = 0;
+             frame_index < I2S_TONE_FRAMES_PER_DMA_BUFFER;
+             ++frame_index) {
+            const uint32_t fade_level =
+                (I2S_AUDIO_FADE_MAX_Q15 *
+                 (I2S_TONE_FRAMES_PER_DMA_BUFFER - frame_index - 1u)) /
+                I2S_TONE_FRAMES_PER_DMA_BUFFER;
+            const int32_t right =
+                (int32_t)buffer[frame_index * I2S_TONE_WORDS_PER_FRAME] >> 8;
+            const int32_t left =
+                (int32_t)buffer[
+                    frame_index * I2S_TONE_WORDS_PER_FRAME + 1u] >> 8;
+            i2s_pack_frame(
+                i2s_audio_scale_sample(left, fade_level),
+                i2s_audio_scale_sample(right, fade_level),
+                &buffer[frame_index * I2S_TONE_WORDS_PER_FRAME]);
+        }
+    }
+
+    i2s_audio_fade_reset(&stream_fade);
+}
 
 static void dma_irq_handler(void)
 {
@@ -70,7 +195,29 @@ static void dma_irq_handler(void)
         }
 
         const uint32_t *source = silence_buffer;
-        if (audio_stream_active) {
+        __dmb();
+        if (rate_change_phase == RATE_CHANGE_IDLE &&
+            requested_audio_rate_hz != audio_rate_hz) {
+            rate_change_phase = RATE_CHANGE_FADE_OUT;
+        }
+
+        bool rate_changed = false;
+        if (rate_change_phase == RATE_CHANGE_FADE_OUT) {
+            source = dma_buffers[channel_index];
+            fill_rate_change_fade_out(channel_index, audio_stream_active);
+            rate_change_phase = RATE_CHANGE_APPLY;
+        } else if (rate_change_phase == RATE_CHANGE_APPLY) {
+            source = dma_buffers[channel_index];
+            for (uint word = 0; word < I2S_TONE_WORDS_PER_DMA_BUFFER; ++word) {
+                dma_buffers[channel_index][word] = 0u;
+            }
+            audio_ring_flush_from_dma_irq();
+            stream_state = I2S_TONE_STATE_PREFILL;
+            i2s_audio_fade_reset(&stream_fade);
+            apply_audio_rate_from_dma_irq(requested_audio_rate_hz);
+            rate_change_phase = RATE_CHANGE_IDLE;
+            rate_changed = true;
+        } else if (audio_stream_active) {
             const uint32_t ring_fill = audio_ring_fill_snapshot();
             if (ring_fill < ring_fill_min) {
                 ring_fill_min = ring_fill;
@@ -159,6 +306,9 @@ static void dma_irq_handler(void)
 
         if (!audio_stream_active && !tone_test_disabled && tone_active) {
             source = dma_buffers[channel_index];
+        }
+        if (!rate_changed) {
+            advance_i2s_divider();
         }
         dma_channel_set_read_addr(channel, source, false);
         dma_channel_set_trans_count(
@@ -256,6 +406,10 @@ bool i2s_tone_init(void)
     underruns = 0;
     ring_fill_min = UINT32_MAX;
     ring_fill_max = 0;
+    rate_change_phase = RATE_CHANGE_IDLE;
+    divider_dither_accumulator = 0u;
+    i2s_div_q8 = I2S_TONE_DIV_Q8_48000;
+    dither_high_blocks = 0u;
     txstall_events = 0;
     stream_started_at_us = time_us_32();
     initialized = true;
@@ -297,6 +451,9 @@ i2s_tone_stats_t i2s_tone_take_stats(void)
             ring_fill_min == UINT32_MAX ? 0u : ring_fill_min,
         .ring_fill_max =
             ring_fill_min == UINT32_MAX ? 0u : ring_fill_max,
+        .rate_hz = audio_rate_hz,
+        .i2s_div_q8 = i2s_div_q8,
+        .dither_high_blocks = dither_high_blocks,
         .tx_fifo_level = (uint8_t)pio_sm_get_tx_fifo_level(i2s_pio, i2s_sm),
         .tone_active = tone_active,
         .state = stream_state,
