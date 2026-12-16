@@ -22,7 +22,9 @@ disalin identik ke `.github/copilot-instructions.md`.
 - Jangan gunakan `git add -A`, `git add .`, `--force`, `git push --all`, atau
   `git push --tags`. Stage path secara eksplisit; push dengan nama cabang yang
   eksplisit.
-- Sebelum pindah cabang, pastikan `git status` bersih.
+- Sebelum pindah cabang, pastikan tidak ada perubahan pada file yang dilacak
+  (`git status` tanpa baris M/A/D/R); file tak terlacak buatan ekstensi VS Code
+  tidak boleh disentuh atau di-commit.
 - Jangan mengubah descriptor USB, PID, ukuran paket/FIFO, timing I2S, atau
   format JSON CDC tanpa persetujuan pengguna.
 - Jalur audio realtime tidak boleh melakukan `malloc`, logging, atau operasi

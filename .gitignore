@@ -1,8 +1,8 @@
 build/
 bin/
 obj/
-.vscode/*
-!.vscode/settings.json
+.vscode/
+/pico_sdk_import.cmake
 *.uf2
 *.elf
 .DS_Store
