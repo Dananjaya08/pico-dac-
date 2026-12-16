@@ -78,6 +78,14 @@ uint32_t i2s_tone_sample_rate_hz(void)
     return audio_rate_hz;
 }
 
+uint32_t i2s_tone_requested_rate_hz(void)
+{
+    __dmb();
+    const uint32_t rate_hz = requested_audio_rate_hz;
+    __dmb();
+    return rate_hz;
+}
+
 static uint32_t next_44100_divider_q8(void)
 {
     divider_dither_accumulator += I2S_TONE_DIV_Q8_44100_REMAINDER;

@@ -73,14 +73,16 @@ static bool audio_clock_get_request(
 
     if (selector == AUDIO20_CS_CTRL_SAM_FREQ) {
         if (request->bRequest == AUDIO20_CS_REQ_CUR) {
+            const uint32_t requested_rate_hz =
+                i2s_tone_requested_rate_hz();
             audio20_control_cur_4_t current = {
-                .bCur = (int32_t)tu_htole32(i2s_tone_sample_rate_hz()),
+                .bCur = (int32_t)tu_htole32(requested_rate_hz),
             };
             const bool queued = tud_audio_buffer_and_schedule_control_xfer(
                 rhport, request, &current, sizeof(current));
             printf(
-                "USB rate GET_CUR current=%" PRIu32 " response=%s\r\n",
-                i2s_tone_sample_rate_hz(),
+                "USB rate GET_CUR requested=%" PRIu32 " response=%s\r\n",
+                requested_rate_hz,
                 queued ? "queued" : "failed");
             return queued;
         }
