@@ -6,9 +6,11 @@ rujukan repo lama menunjuk `origin/docs/handover` @
 `d11856e40899a23312e91b52867ac1351074e4a9` (`d11856e`). Nomor baris mengacu
 pada berkas sumber lama sebelum banner legacy ditambahkan.
 
-**Tidak ada hasil RP2350 yang terverifikasi.** Pinout dan wiring Waveshare
-RP2350-Plus belum terverifikasi. Status "terbuild" atau laporan uji dari
-ESP32-S3 tidak membuktikan perilaku pada RP2350.
+**Tidak ada hasil RP2350 yang diverifikasi secara independen.** Hasil yang
+dilaporkan pengguna dicatat sebagai **terverifikasi perangkat (laporan
+pengguna)**, bukan pengukuran independen. Pinout dan wiring Waveshare
+RP2350-Plus belum terverifikasi secara fisik. Status "terbuild" atau laporan
+uji dari ESP32-S3 tidak membuktikan perilaku pada RP2350.
 
 ## Status firmware Pico DAC dan bukti tahap 3a (2026-12-09)
 
@@ -21,7 +23,7 @@ menyamakan status build dengan hasil hardware.
 | Build | Pico SDK 2.3.1, TinyUSB 0.21.0, Arm GNU Toolchain 15.2.Rel1 (Build arm-15.86, `arm-none-eabi-gcc` 15.2.1 20251203), target `waveshare_rp2350_plus_16mb`, platform `rp2350-arm-s` / Cortex-M33. Build bersih pada `42eabe9` lulus tanpa warning/error; rincian di [firmware/README.md](../firmware/README.md). |
 | Artefak | Pada commit `42eabe9`: `.text` 37.688 B, `.data` 0 B, `.bss` 4.508 B; `pico_dac_stage3a.uf2` 68.096 B. `picotool info` mengenali image sebagai RP2350 ARM Secure. Artefak build diabaikan Git dan bukan bukti image baru sudah diflash. |
 | Tes PC | Pada `5201365`, dua tes `verify_i2s_tone.py` lulus untuk periodisitas/puncak/rentang tabel sampel serta rumus packing PCM24 Python (bukan eksekusi fungsi C pengisi buffer, tidak menjalankan PIO/DMA atau hardware). Skrip belum dijalankan ulang sesudah `42eabe9`. |
-| Perangkat | **lulus di perangkat (laporan pengguna): nada kiri 1 kHz dan kanan 2 kHz, tes 10 menit tanpa underrun** (bukan pengukuran dengan alat, 2026-12-09). Setelah flash build `42eabe9`: tes telinga mengonfirmasi kiri 1 kHz dan kanan 2 kHz (**terkonfirmasi pengguna**); skrip serial 600 detik mencatat `602` baris status dengan `txstall=0`, `0` baris `txstall >= 1`, dan `602` baris `dma_blocks=1000/s`. Sebelum `42eabe9`, log UART ~62 detik dan log USB juga terlihat serta aplikasi spektrum menunjukkan temuan awal tertukar kiri/kanan. **Tetap BELUM dilakukan:** level keluaran, timing I2S terukur (tanpa logic analyzer/osiloskop), jitter, akurasi frekuensi puluhan ppm, kualitas audio, Android, dan audio USB ke DAC (tahap 3b, belum dikerjakan). |
+| Perangkat | **lulus di perangkat (laporan pengguna): nada kiri 1 kHz dan kanan 2 kHz, tes 10 menit tanpa underrun** (bukan pengukuran dengan alat, 2026-12-09). Setelah flash build `42eabe9`: tes telinga mengonfirmasi kiri 1 kHz dan kanan 2 kHz (**terkonfirmasi pengguna**); skrip serial 600 detik mencatat `602` baris status dengan `txstall=0`, `0` baris `txstall >= 1`, dan `602` baris `dma_blocks=1000/s`. Sebelum `42eabe9`, log UART ~62 detik dan log USB juga terlihat serta aplikasi spektrum menunjukkan temuan awal tertukar kiri/kanan. **Tetap BELUM dilakukan:** level keluaran, timing I2S terukur (tanpa logic analyzer/osiloskop), jitter, akurasi frekuensi puluhan ppm, kualitas audio terukur, Android, dan hasil tes build terbaru tahap 3b dengan firmware terkonfirmasi; lihat status tahap 3b terkini di bawah. |
 
 ### Laporan pengujian tahap 3a (2026-12-09) dan catatan untuk tahap 3b
 
@@ -53,10 +55,9 @@ Seluruh hasil berikut adalah **LAPORAN PENGGUNA (bukan pengukuran dengan alat)**
     2002 Hz pada aplikasi yang sama, sama dengan pembacaan nada dari DAC. Jadi
     pergeseran itu berasal dari aplikasi, bukan dari clock DAC. Pada resolusi
     aplikasi (sekitar 1%), nada DAC sama dengan nada referensi.
-- **Tetap BELUM dilakukan:** level keluaran, timing I2S terukur (tidak ada
-  logic analyzer atau osiloskop), jitter, akurasi frekuensi puluhan ppm,
-  kualitas audio, Android, dan audio dari USB ke DAC (tahap 3b, belum
-  dikerjakan).
+- **Tetap BELUM dilakukan pada tahap 3a:** level keluaran, timing I2S terukur
+  (tidak ada logic analyzer atau osiloskop), jitter, dan akurasi frekuensi
+  puluhan ppm. Status audio USB ke DAC tahap 3b dicatat terpisah di bawah.
 - **Catatan penting untuk tahap 3b:** pada program PIO ini
   (`firmware/src/i2s_tone.pio`), kata FIFO pertama keluar di kanal kanan
   (`LRCLK=1`), jadi jalur USB (urutan L, R) harus menukar urutan saat mengisi
@@ -449,3 +450,36 @@ bersumber dari instruksi pengguna tanggal 2026-12-07.
     pengukuran independen. Pada baseline `e724ceb`, jalur I2S 44,1 kHz belum
     didukung; branch tahap 3b kini memiliki implementasi yang terbuild, tetapi
     perpindahan rate dan playback 44,1 kHz belum diuji di perangkat.
+
+13. **Status tahap 3b terkini (2026-12-16; branch `fw/stage3b-usb-audio`,
+    firmware `8864689`).** Status ini memperbarui rencana dan hasil lama di
+    butir 9–12:
+    - **Drain USB 48 kHz — terverifikasi perangkat (laporan pengguna):**
+      aliran `288000 B/s`, tanpa ukuran paket aneh. Perkiraan selisih clock
+      host-Pico sekitar `125 ppm` dan ring berkurang sekitar `6 frame/s`
+      adalah hitungan dari laporan; sumber perbedaan jam **belum diketahui**.
+    - **Audio USB ke DAC — terverifikasi perangkat (laporan pengguna):**
+      musik Spotify/Mornye dan tes kanal web terdengar dengan kanal kiri/kanan
+      benar, tanpa letupan atau dropout terdengar. Ini bukan pengukuran
+      kualitas audio.
+    - **Log 390 detik dari firmware `7767e53` — terverifikasi perangkat
+      (laporan pengguna):** 9 underrun; 6 terkait pola drift dengan jarak
+      49–57 detik dan 3 bertepatan dengan lubang data host 17–18 ms. Firmware
+      tersebut memakai ring 384 frame (8 ms), tidak cukup untuk lubang data
+      yang dilaporkan.
+    - **Ring 4096 frame/pre-fill 1536 frame — terbuild** pada firmware
+      `8864689`; **belum dites** di perangkat dengan identitas firmware
+      terkonfirmasi. Log sesudahnya dengan `ring_fill_max=384–433` dan jarak
+      underrun sekitar 54 detik kemungkinan berasal dari firmware lama, jadi
+      tidak membuktikan kondisi buffer baru.
+    - **I2S 44,1 kHz — terbuild** pada `8864689`; perpindahan rate dan
+      playback Android 44,1 kHz **belum dites** di perangkat. Gejala Android
+      tersendat tercatat pada firmware tanpa dukungan I2S 44,1 kHz; penjelasan
+      I2S terkunci 48 kHz adalah hipotesis dari kode lama.
+    - **Atenuasi `OUTPUT_ATTEN=-20 dB` — terverifikasi perangkat (laporan
+      pengguna):** volume Windows 100% dilaporkan tidak terlalu keras. Jangan
+      menghapus atenuasi tanpa pengganti kendali volume.
+    - **Belum dikerjakan:** trim laju sekitar 125 ppm, HID volume, dan
+      endpoint feedback. Seluruh laporan di atas adalah laporan pengguna,
+      bukan verifikasi independen; audio 44,1 kHz dan buffer baru tetap perlu
+      diuji pada perangkat.

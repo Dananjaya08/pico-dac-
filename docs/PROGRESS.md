@@ -13,8 +13,10 @@
 - Nada uji I2S 48 kHz tahap 3a (`main` @ `29d5dda`, setelah perbaikan
   `42eabe9ba4613594a850f936cc2743d4e0d89208`): **lulus di perangkat (laporan
   pengguna): nada kiri 1 kHz dan kanan 2 kHz, tes 10 menit tanpa underrun**.
-  Branch tahap 3b kini memiliki jalur audio USB-ke-DAC dan perpindahan rate
-  I2S 44,1/48 kHz yang terbuild; pengujian perangkat tahap 3b belum dilakukan.
+  Pada `fw/stage3b-usb-audio`, audio USB ke DAC dan perpindahan I2S 44,1/48
+  kHz **terbuild**. Audio stereo tanpa gangguan terdengar **terverifikasi
+  perangkat (laporan pengguna)**; pengujian firmware dengan ring 4096/pre-fill
+  1536 dan 44,1 kHz **belum dites** dengan identitas firmware terkonfirmasi.
 - Tahap OLED + tombol pada branch `fw/stage-oled-buttons` (`134aca4` /
   commit kode `29ad9e84c76061b0f02e0cb49eb2a06852e5540f`): **lulus di
   perangkat (laporan pengguna)** pada 2026-12-10 (bukan pengukuran dengan
@@ -22,8 +24,8 @@
 - Verifikasi perangkat RP2350, pinout, dan wiring dengan alat ukur: **belum
   dilakukan** (pengguna melaporkan wiring OLED `GP6`/`GP7` dan tombol
   `GP10`–`GP13` berfungsi pada tes tahap OLED + tombol).
-- Dokumen ini memisahkan status desain, build, dan tes perangkat; tidak ada
-  fitur target yang dinyatakan berfungsi.
+- Dokumen ini memisahkan status desain, build, dan tes perangkat; klaim
+  perangkat diberi label laporan pengguna atau belum diverifikasi.
 
 ### Temuan playback USB 44,1 kHz (laporan pengguna, 2026-12-10)
 
@@ -33,11 +35,39 @@ pada 48 kHz; isi log belum diverifikasi independen. Pada kode `e724ceb`, USB
 menerima 44,1/48 kHz, tetapi I2S tetap memakai divider 48 kHz setelah boot dan
 `SET_CUR` belum mengganti clock I2S. Ketidakcocokan laju ini adalah hipotesis
 berdasarkan kode, bukan penyebab yang dibuktikan oleh log. Jalur I2S 44,1 kHz
-belum didukung pada baseline `e724ceb`. Implementasi branch tahap 3b kini
-mengganti divider I2S saat `SET_CUR`; hasil build bersih berhasil, tetapi
-belum diuji di perangkat. Jika menguji build baseline tanpa perubahan itu,
-`usb_rx_bytes/s` sekitar `264600` dan 2–3 underrun per detik adalah tanda yang
-diharapkan, bukan hasil yang sudah diamati.
+belum didukung pada baseline `e724ceb`. Implementasi pergantian divider I2S saat `SET_CUR`
+terbuild pada `8864689`, tetapi belum dites di perangkat. Jika menguji build
+baseline tanpa perubahan itu, `usb_rx_bytes/s` sekitar `264600` dan 2–3
+underrun per detik adalah tanda yang diharapkan, bukan hasil yang sudah
+diamati.
+
+### Status audio USB ke DAC tahap 3b (2026-12-16)
+
+- **Drain USB 48 kHz — terverifikasi perangkat (laporan pengguna):**
+  288000 B/s, tanpa ukuran paket aneh. Pola selisih clock ditafsirkan sekitar
+  125 ppm dan ring turun sekitar 6 frame/s; asalnya dari clock host atau Pico
+  **belum diketahui**.
+- **Audio keluaran — terverifikasi perangkat (laporan pengguna):** Spotify,
+  Mornye, dan tes kanal web terdengar dengan kiri/kanan benar, tanpa letupan
+  atau dropout terdengar.
+- **Log 390 detik dari firmware `7767e53` — terverifikasi perangkat (laporan
+  pengguna):** 9 underrun; 6 berjarak sekitar 49–57 detik dan dikaitkan
+  dengan drift, 3 bertepatan dengan lubang data host 17–18 ms. Ring lama 384
+  frame hanya menahan sekitar 8 ms. Ini bukan bukti untuk firmware buffer
+  yang lebih baru.
+- **Ring 4096 frame/pre-fill 1536 frame (~32 ms pada 48 kHz) — terbuild**
+  pada `8864689`, tetapi **belum dites** di perangkat dengan firmware yang
+  identitasnya terkonfirmasi. Log dengan `ring_fill_max=384–433` dan underrun
+  sekitar 54 detik kemungkinan berasal dari firmware lama, sehingga tidak
+  dipakai untuk menilai buffer baru.
+- **44,1 kHz — terbuild** pada `8864689`, tetapi **belum dites** di
+  perangkat. Playback Android exclusive yang tersendat adalah laporan pada
+  firmware tanpa dukungan I2S 44,1 kHz; ketidakcocokan I2S 48 kHz adalah
+  hipotesis dari kode baseline.
+- **Atenuasi `OUTPUT_ATTEN=-20 dB` — terverifikasi perangkat (laporan
+  pengguna):** Windows 100% dilaporkan belum terlalu keras. Pertahankan
+  atenuasi sampai ada pengganti volume.
+- Belum ada trim laju 125 ppm, HID volume, atau endpoint feedback.
 
 ## Roadmap
 
@@ -49,8 +79,11 @@ diharapkan, bukan hasil yang sudah diamati.
    serta format 44.1/48 kHz **dilaporkan terlihat oleh pengguna; belum
    diverifikasi independen**. Audio mengalir, Android, 88.2/96 kHz, dan
    feedback **belum diuji**.
-3. Audio 48 kHz dari USB ke PCM5102A melalui PIO I2S; ukur underrun dan
-   penerimaan data (tahap 3b) — **belum dikerjakan**. Nada mandiri I2S
+3. Audio 48 kHz dari USB ke PCM5102A melalui PIO I2S (tahap 3b) —
+   implementasi **terbuild** dan audio tanpa gangguan terdengar
+   **terverifikasi perangkat (laporan pengguna)**. Tes ring 4096/pre-fill
+   1536 dengan firmware terkonfirmasi dan tes 44,1 kHz **belum dites**.
+   Nada mandiri I2S
    tahap 3a pada branch eksperimen berstatus **lulus di perangkat (laporan
    pengguna): nada kiri 1 kHz dan kanan 2 kHz, tes 10 menit tanpa underrun**
    (pengukuran dengan alat belum dilakukan).
@@ -153,8 +186,9 @@ diharapkan, bukan hasil yang sudah diamati.
 - Level keluaran, timing I2S terukur (tidak ada logic analyzer atau
   osiloskop), jitter, akurasi frekuensi puluhan ppm, kualitas audio, dan echo
   CDC saat I2S aktif — **belum dilakukan / belum diuji**.
-- Audio USB mengalir ke DAC (tahap 3b), serta pengujian Android,
-  88.2/96 kHz, dan endpoint feedback — **belum dikerjakan**.
+- Tes firmware terkonfirmasi untuk buffer 4096/pre-fill 1536, audio 44,1 kHz,
+  dan perpindahan rate — **belum dites**. Pengujian Android pada firmware
+  baru, 88.2/96 kHz, dan endpoint feedback — **belum dikerjakan**.
 - Penolakan rate di luar 44.1/48 kHz dan verifikasi independen event USB
   (`mount`, `set_interface`, `GET_RANGE 44100,48000`, `SET rate 48000`
   dilaporkan terlihat di log UART 2026-12-09 oleh pengguna) — **belum
