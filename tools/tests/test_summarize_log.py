@@ -76,6 +76,39 @@ def make_rate_transition_log():
     return "\n".join(lines) + "\n"
 
 
+def make_44100_metrics_log():
+    lines = ["Pico DAC USB and I2S tone initialized fw=metrics-test"]
+    for iteration in range(1, 11):
+        dither_high_blocks = iteration * 662
+        divider = 6802 if iteration % 2 else 6803
+        lines.append(
+            f"iteration={iteration} fw=metrics-test uptime_ms={iteration * 1000}"
+        )
+        lines.append(
+            "rate_hz=44100 dma_blocks=918/s "
+            f"i2s_div_q8={divider} dither_high_blocks={dither_high_blocks} "
+            f"underruns=0 state=RUN ring_fill={1000 - iteration}"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def make_high_underrun_rate_log():
+    lines = ["Pico DAC USB and I2S tone initialized fw=underrun-test"]
+    underruns = 0
+    for iteration in range(1, 12):
+        if iteration > 1:
+            underruns += 3 if iteration <= 4 else 2
+        lines.append(
+            f"iteration={iteration} fw=underrun-test uptime_ms={iteration * 1000}"
+        )
+        lines.append(
+            "rate_hz=48000 dma_blocks=1000/s i2s_div_q8=6250 "
+            f"dither_high_blocks=0 underruns={underruns} state=RUN "
+            f"ring_fill={2000 - iteration}"
+        )
+    return "\n".join(lines) + "\n"
+
+
 class SummarizeLogTests(unittest.TestCase):
     def run_summarizer(self, text):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -160,6 +193,29 @@ class SummarizeLogTests(unittest.TestCase):
 
         self.assertIn("segmen 1: rate_hz=44100 Hz", output)
         self.assertIn("frame/detik normal: 44100", output)
+
+    def test_44100_segment_reports_dma_divider_and_dither_metrics(self):
+        output = self.run_summarizer(make_44100_metrics_log())
+
+        for expected in (
+            "segmen 1: rate_hz=44100 Hz",
+            "dma_blocks/s: rata-rata=918.0, min=918, maks=918",
+            "histogram i2s_div_q8 (nilai: jumlah): 6802: 5, 6803: 5",
+            "kenaikan dither_high_blocks/detik: rata-rata=662.0",
+            "underruns/detik: rata-rata=0.0",
+        ):
+            with self.subTest(output=expected):
+                self.assertIn(expected, output)
+
+    def test_high_underrun_rate_warns_and_short_run_has_no_drift(self):
+        output = self.run_summarizer(make_high_underrun_rate_log())
+
+        self.assertIn("underruns/detik: rata-rata=2.3", output)
+        self.assertIn("PERINGATAN: laju underrun tinggi", output)
+        self.assertIn(
+            "drift: tidak cukup data (tidak ada segmen RUN >= 20 s)",
+            output,
+        )
 
 
 if __name__ == "__main__":

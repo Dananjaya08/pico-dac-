@@ -218,8 +218,37 @@ def print_stats(records, deltas, rate_hz):
         if values:
             print(f"{label}: {min(values)}..{max(values)}")
 
+    dma_blocks = [
+        value(record, "dma_blocks")
+        for record in records
+        if value(record, "dma_blocks") is not None
+    ]
+    if dma_blocks:
+        print(
+            "dma_blocks/s: "
+            f"rata-rata={statistics.mean(dma_blocks):.1f}, "
+            f"min={min(dma_blocks)}, maks={max(dma_blocks)}"
+        )
+
+    div_histogram = Counter(
+        value(record, "i2s_div_q8")
+        for record in records
+        if value(record, "i2s_div_q8") is not None
+    )
+    if div_histogram:
+        histogram = ", ".join(
+            f"{divider}: {count}"
+            for divider, count in sorted(div_histogram.items())
+        )
+        print(f"histogram i2s_div_q8 (nilai: jumlah): {histogram}")
+
+    dither_rate = counter_rate_per_second(records, "dither_high_blocks")
+    if dither_rate is not None:
+        print(f"kenaikan dither_high_blocks/detik: rata-rata={dither_rate:.1f}")
+
     first_underruns = value(records[0], "underruns")
     last_underruns = value(records[-1], "underruns")
+    underrun_rate = counter_rate_per_second(records, "underruns")
     if first_underruns is not None and last_underruns is not None:
         if last_underruns >= first_underruns:
             print(
@@ -228,6 +257,10 @@ def print_stats(records, deltas, rate_hz):
             )
         else:
             print("kenaikan underrun: counter reset")
+    if underrun_rate is not None:
+        print(f"underruns/detik: rata-rata={underrun_rate:.1f}")
+        if underrun_rate > 0.5:
+            print("PERINGATAN: laju underrun tinggi")
 
     classifications = Counter()
     underrun_events = []
@@ -275,7 +308,7 @@ def print_stats(records, deltas, rate_hz):
         if len(underrun_events) > 20:
             print(f"  ... {len(underrun_events) - 20} interval lainnya")
 
-    slopes = []
+    run_groups = []
     run_records = []
     for index, record in enumerate(records):
         has_ring_measurement = "ring_fill" in record or (
@@ -284,15 +317,31 @@ def print_stats(records, deltas, rate_hz):
         if value(record, "state") in (2, "RUN") and has_ring_measurement:
             run_records.append(record)
         else:
-            slopes.extend(ring_fill_slopes(run_records))
+            if run_records:
+                run_groups.append(run_records)
             run_records = []
         if index > 0:
             previous = value(records[index - 1], "underruns")
             current = value(record, "underruns")
             if previous is not None and current is not None and current > previous:
-                slopes.extend(ring_fill_slopes(run_records))
+                if run_records:
+                    run_groups.append(run_records)
                 run_records = []
-    slopes.extend(ring_fill_slopes(run_records))
+    if run_records:
+        run_groups.append(run_records)
+
+    eligible_run_groups = [
+        group for group in run_groups if run_duration_seconds(group) >= 20
+    ]
+    if not eligible_run_groups:
+        print("drift: tidak cukup data (tidak ada segmen RUN >= 20 s)")
+        return
+
+    slopes = [
+        slope
+        for group in eligible_run_groups
+        for slope in ring_fill_slopes(group)
+    ]
     if slopes:
         slope = statistics.median(slopes)
         estimated_drift = slope / expected * 1_000_000 if expected else slope
@@ -300,6 +349,53 @@ def print_stats(records, deltas, rate_hz):
             "perkiraan drift ring: "
             f"{slope:.2f} frame/detik ({estimated_drift:.1f} ppm)"
         )
+    else:
+        print("perkiraan drift ring: tidak tersedia (data ring tidak memadai)")
+
+
+def record_time_seconds(record):
+    time_ms = value(record, "uptime_ms")
+    if time_ms is not None:
+        return time_ms / 1000
+    return value(record, "iteration")
+
+
+def counter_rate_per_second(records, key):
+    total_increase = 0
+    total_seconds = 0
+    previous_value = None
+    previous_time = None
+
+    for record in records:
+        current_value = value(record, key)
+        current_time = record_time_seconds(record)
+        if current_value is None or current_time is None:
+            previous_value = None
+            previous_time = None
+            continue
+
+        if previous_value is not None and current_time > previous_time:
+            increase = current_value - previous_value
+            if increase >= 0:
+                total_increase += increase
+                total_seconds += current_time - previous_time
+
+        previous_value = current_value
+        previous_time = current_time
+
+    if total_seconds == 0:
+        return None
+    return total_increase / total_seconds
+
+
+def run_duration_seconds(records):
+    if len(records) < 2:
+        return 0
+    start = record_time_seconds(records[0])
+    end = record_time_seconds(records[-1])
+    if start is None or end is None or end < start:
+        return 0
+    return end - start
 
 
 def ring_fill_slopes(records):
@@ -309,9 +405,7 @@ def ring_fill_slopes(records):
     xs = []
     ys = []
     for record in records:
-        time_ms = value(record, "uptime_ms")
-        iteration = value(record, "iteration")
-        x = time_ms / 1000 if time_ms is not None else iteration
+        x = record_time_seconds(record)
         if x is None:
             continue
         if "ring_fill" in record:
