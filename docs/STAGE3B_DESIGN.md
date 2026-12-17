@@ -1,18 +1,52 @@
 # Desain Tahap 3b: Audio USB (UAC2) ke DAC PCM5102A
 
-**Status:** Firmware commit 3 (`7767e53`) terbuild. Hasil uji perangkat di bawah adalah LAPORAN PENGGUNA 2026-12-09; belum diverifikasi independen. Hasil mendengar audio belum dilaporkan.
+> **Status eksperimen terbaru, 2026-12-18:** branch terpisah
+> `fw/stage3b-async-feedback` kini berisi prototipe asynchronous sink +
+> explicit feedback untuk 44,1/48 kHz. Ia terbuild, belum diuji pada perangkat,
+> dan tidak mengubah baseline/`main`. Gunakan
+> [ASYNC_SINK_USB_BANDWIDTH.md](ASYNC_SINK_USB_BANDWIDTH.md) sebagai catatan
+> eksperimen terbaru; bagian baseline di bawah tetap menjelaskan desain
+> adaptive sebelumnya.
+>
+> **Editor terakhir pembaruan:** Codex (GPT-6), 2026-12-18.
+
+**Status terbaru (2026-12-18):** cabang `fw/stage3b-usb-audio` memiliki log
+UART bertanda `fw=95db8bf-dirty`. SET_CUR 44,1/48 kHz diterima dan rate
+software I2S yang sama dilaporkan terterapkan. Kedua rekaman sekitar tiga menit
+menunjukkan nol counter underrun, tetapi ring turun kira-kira 5-6 frame/detik
+pada kedua rate. Ini belum membuktikan stabilitas jangka panjang atau sumber
+selisih clock. Log dan interpretasinya diperbarui pada Bagian 9.
+
+> Editor terakhir: Codex (GPT-6), 2026-12-18.
 
 ---
 
-## Ringkasan Keputusan Terkunci
+## Baseline implementasi dan keputusan yang masih perlu ditinjau
 
-1. **Deskriptor USB, ID USB, dan PID tidak berubah:** tetap UAC2 playback-only adaptive, 2 kanal, PCM24 packed (3 byte/kanal), `44.1/48 kHz`, tanpa endpoint feedback, tanpa feature unit/volume (`firmware/src/usb_descriptors.h:34-91`, `firmware/src/usb_descriptors.c:18-52`, `firmware/tusb_config.h:19-32`).
-   - **Bukti bahwa perubahan `CFG_TUD_AUDIO_FUNC_1_EP_OUT_SW_BUF_SZ` tidak mengubah byte deskriptor:** dalam `firmware/src/usb_descriptors.h:76-86`, makro `UAC2_PLAYBACK_DESCRIPTOR()` hanya memakai `CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX`, `CFG_TUD_AUDIO_FUNC_1_FORMAT_1_N_BYTES_PER_SAMPLE_RX`, `CFG_TUD_AUDIO_FUNC_1_FORMAT_1_RESOLUTION_RX`, dan `CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX` (`288`). Makro `CFG_TUD_AUDIO_FUNC_1_EP_OUT_SW_BUF_SZ` hanya dipakai oleh TinyUSB untuk mengalokasikan buffer FIFO software `ep_out_sw_buf` (`firmware/third_party/tinyusb/src/class/audio/audio_device.h:88-101, 128` dan `audio_device.c:728-731`), tidak pernah masuk ke `configuration_descriptor[]` maupun `device_descriptor`.
-2. **Pengisian buffer DMA tidak bergantung pada loop utama** (karena `oled_flush_step()` memblokir loop utama hingga ~3,5 ms, `oled_flush_max_us=3489` pada `firmware/src/oled.c:332-399` dan laporan `docs/HANDOVER.md:19-21`).
-3. **Commit 3 tanpa kendali laju:** pada 48 kHz gunakan divider nominal tetap `6250/256`, tanpa dithering. Laporan pengguna dari uji commit 2 menunjukkan pola kehilangan satu paket per 8 detik yang ditafsirkan sekitar 125 ppm; dugaan selisih jendela hitung masih belum diverifikasi independen. Kendali laju lambat diperlukan dan direncanakan terpisah sebagai commit 3b, dengan batas `RATE_TRIM_MAX_PPM = 400`. Dithering divider statis dua nilai (`6802/6803`) tetap dipakai pada langkah 44,1 kHz.
-4. **Keselamatan telinga:** atenuasi digital bawaan `-20 dB` melalui satu konstanta `OUTPUT_ATTEN_DB`, fade-in ~50 ms saat `alt=1` dimulai, serta fade-out / isi nol saat `alt=0` atau underrun.
-5. **Satu fungsi konversi tunggal `i2s_pack_frame()`:** mengonversi `(L, R)` dari jalur USB menjadi urutan FIFO PIO `(KANAN dulu, KIRI kedua)` rata kiri 32-bit (`<< 8`). Nada uji dihentikan saat streaming USB pertama pada commit 3; commit 2 mempertahankan output nada/senyap tahap 3a.
-6. **Jalur realtime bebas alokasi/blocking:** tanpa `malloc`, tanpa `printf`/logging, dan tanpa operasi blocking di ISR USB maupun IRQ DMA. Seluruh cetak UART hanya dari loop utama.
+> Editor terakhir: Codex (GPT-6), 2026-12-18.
+
+1. **Profil USB saat ini** tercatat sebagai UAC2 playback-only adaptive, dua
+   kanal PCM24 packed (3 byte/kanal), rate 44,1/48 kHz, tanpa explicit
+   feedback endpoint, tanpa feature unit/volume. Ini deskripsi implementasi
+   saat ini, bukan keputusan bahwa sinkronisasi sudah benar. Log ring yang
+   menurun mengharuskan audit ulang mode sinkronisasi, descriptor, dan
+   jalur feedback sebelum perubahan disetujui.
+2. **Pengisian buffer DMA tidak bergantung pada loop utama**, karena
+   `oled_flush_step()` dapat memblokir loop utama sekitar 3,5 ms per halaman
+   OLED (`oled_flush_max_us=3489` menurut laporan pengguna).
+3. **Rate I2S:** 48 kHz memakai divider nominal tetap `6250/256`; 44,1 kHz
+   memakai dithering divider `6802/6803`. Log baru menunjukkan rate software
+   berganti sesuai SET_CUR, tetapi ring tetap turun pada kedua rate. Trim laju
+   sekitar 125 ppm pernah direncanakan; belum dipilih atau diimplementasikan.
+4. **Keselamatan telinga:** atenuasi digital bawaan `-20 dB` melalui
+   `OUTPUT_ATTEN_DB`, fade-in sekitar 50 ms saat `alt=1`, serta fade-out/isi
+   nol saat `alt=0` atau underrun.
+5. **Satu fungsi konversi tunggal `i2s_pack_frame()`:** mengonversi `(L, R)`
+   dari USB ke urutan FIFO PIO (KANAN dulu, KIRI kedua), rata kiri 32-bit
+   (`<< 8`). Nada uji dihentikan saat streaming USB pada implementasi tahap 3b.
+6. **Jalur realtime bebas alokasi/blocking:** tanpa `malloc`, `printf`/logging,
+   atau operasi blocking di ISR USB maupun IRQ DMA. Cetak UART dilakukan dari
+   loop utama.
 
 ---
 
@@ -140,15 +174,17 @@ Rumus dasar: `div_q8 = (clk_sys * 256) / (128 * Fs) = (clk_sys * 2) / Fs`.
 
 ### 4.2 Kebijakan tahap awal dan langkah 44,1 kHz
 
+> Editor terakhir: Codex (GPT-6), 2026-12-18.
+
 - **48 kHz pada commit 3:** gunakan pembagi nominal tetap `6250/256` (`24 + 106/256`), tanpa trim dan tanpa dithering. Pengulangan/pembuangan frame tidak lagi menjadi kompensasi laju pada tahap ini; kondisi underrun ditangani dengan fade-out, nol, lalu pre-fill.
-- **44,1 kHz pada implementasi branch tahap 3b:** gunakan dithering statis dua nilai `6802/256` dan `6803/256` dengan akumulator fraksi tetap (`31800/44100`) untuk mendekati divider ideal. Ini bukan kendali laju berdasarkan isi ring; tidak ada trim. State akumulator hanya dimiliki DMA IRQ dan diinisialisasi/reset saat permintaan rate dikonsumsi DMA IRQ. Implementasi terbuild, tetapi belum diuji di perangkat.
+- **44,1 kHz pada implementasi branch tahap 3b:** menggunakan dithering statis dua nilai `6802/256` dan `6803/256` dengan akumulator fraksi tetap (`31800/44100`) untuk mendekati divider ideal. Ini bukan kendali laju berdasarkan isi ring; tidak ada trim. Log perangkat terbaru menunjukkan SET_CUR diterima dan telemetry software melaporkan 44100 Hz diterapkan, tetapi ring tetap menurun. Ini belum membuktikan frekuensi clock fisik atau stabilitas jangka panjang.
 - **Modulasi divider dan sideband:** dithering divider yang diperbarui per blok sekitar 1 ms memodulasi fase clock dan dapat menimbulkan sideband; ini juga perlu dievaluasi untuk pola dua nilai 44,1 kHz. Perkiraan kasar sideband sekitar `-50` sampai `-60 dB` pada nada 10 kHz adalah **bukan hasil pengukuran** dan **tidak terverifikasi**. Opsi perbaikan nanti adalah pembaruan divider lebih cepat dari 1 kHz (misalnya DMA berpacu timer), yang memerlukan evaluasi tersendiri.
 - **Laporan pengguna commit 2 (2026-12-09):** pada log UART 80 detik dengan nada uji I2S masih aktif, `usb_rx_bytes/s=288000` saat memutar PCM24 48 kHz dan nol saat idle; `usb_unexpected_pkt_sizes=0`, `overruns=0`, `txstall=0`, `dma_blocks=1000/s`, `max_irq_us=13` (17 pada detik pertama). Tiga kali, byte rate turun menjadi `287712` tepat pada jendela 8 detik; selisih kumulatif `usb_frames_total=383952`, yaitu kurang 48 frame dari `8 × 48000`. `virtual_underruns` juga berkelompok setiap sekitar 8–9 detik.
 - **Tafsiran laju, belum diverifikasi independen:** pola tersebut ditafsirkan sekitar `125 ppm` antara clock frame host dan clock perangkat. Perbedaan jam/window penghitungan 1 detik perangkat dengan SOF host masih merupakan penjelasan alternatif. Jika ring target `384` frame turun sekitar `6` frame/detik, estimasi waktu sampai kosong sekitar `64` detik (`384 / 6`); ini inferensi, bukan uji streaming USB-ke-DAC.
 - **Rencana commit 3b — kendali laju lambat (belum dikerjakan):** gunakan `RATE_TRIM_MAX_PPM = 400` dan EMA atas `ring_fill - 1536` dengan konstanta waktu beberapa detik. Trim dirancang mempertahankan isi sekitar ambang prefill 1536 frame. Pada 48 kHz satu langkah divider Q8 bernilai sekitar 160 ppm; estimasi laju relatif 125 ppm setara rata-rata kira-kira `0,78` langkah. Perilaku dan arah dithering 6250/6251 harus dikonfirmasi melalui telemetri dan uji perangkat.
 - **Prefill dan underrun untuk trim 3b (belum dikerjakan):** selama `PREFILL`, pakai divider nominal dan jangan memperbarui EMA. Jika terjadi underrun, fade-out/keluarkan nol, kembali ke `PREFILL`, kembalikan trim ke nominal dan reset EMA; aktifkan trim kembali hanya setelah ring mencapai 1536 frame dan masuk `RUN`. Seluruh state EMA, trim, dan accumulator divider hanya dimiliki DMA IRQ.
-- **Dithering, sideband, dan opsi kualitas (belum dikerjakan):** pembaruan divider per blok sekitar 1 ms memodulasi fase clock. Perkiraan kasar sideband `-50` sampai `-60 dB` pada nada 10 kHz adalah **bukan pengukuran** dan **tidak terverifikasi**. Opsi perbaikan: (i) dithering lebih cepat dari 1 kHz, misalnya DMA berpacu timer; (ii) endpoint asinkron dengan feedback, yang memerlukan perubahan deskriptor dan PID baru. Acuan TinyUSB yang dirujuk untuk mode Full-Speed menyatakan feedback Windows memakai 16.16/4 byte; detail implementasi dan persyaratan mode wajib diverifikasi sebelum eksperimen. Perubahan itu tidak termasuk tahap ini.
-- **Perubahan divider/rate:** `pio_sm_set_clkdiv_int_frac8()` menulis register divider; jangan memanggil `pio_sm_clkdiv_restart()` saat streaming berjalan karena reset accumulator pecahan dapat mengubah fase pulsa. Ketika host mengubah `SET_CUR`, callback menerbitkan permintaan rate; DMA IRQ melakukan transisi dan menerapkan divider tanpa menghentikan clock BCK/LRCK.
+- **Dithering, sideband, dan opsi kualitas (belum dikerjakan):** pembaruan divider per blok sekitar 1 ms memodulasi fase clock. Perkiraan kasar sideband `-50` sampai `-60 dB` pada nada 10 kHz adalah **bukan pengukuran** dan **tidak terverifikasi**. Opsi yang pernah diusulkan—dithering lebih cepat atau explicit feedback USB—belum dipilih. Feedback memerlukan desain dan kemungkinan perubahan deskriptor/endpoint; kebutuhan perubahan PID harus dinilai terpisah, bukan dianggap syarat universal. Format feedback dan perilaku host harus diverifikasi terhadap mode UAC2/full-speed, descriptor, TinyUSB vendored, dan OS sasaran.
+- **Perubahan divider/rate:** `pio_sm_set_clkdiv_int_frac8()` menulis register divider ketika SM aktif didukung API SDK. Dokumentasi juga mengizinkan restart fase accumulator setelah perubahan divisor saat SM aktif; ini tidak menjamin transisi bebas glitch atau tepat batas frame I2S, dan tidak membuktikan solusi untuk drift ring. Jangan menambahkan restart/stop-restart secara spekulatif. Saat host mengubah `SET_CUR`, callback menerbitkan permintaan rate dan DMA IRQ menerapkan divider sesuai implementasi saat ini.
 
 ### 4.3 Hasil uji perangkat commit 3 (LAPORAN PENGGUNA)
 
@@ -225,7 +261,13 @@ Dicetak setiap 1 detik dari `main.c` setelah pembacaan snapshot atomik (seperti 
 
 ---
 
-## 8. Rencana Commit Kecil & Rencana Pengujian
+## 8. Rencana Commit dan Pengujian Historis
+
+> Editor terakhir: Codex (GPT-6), 2026-12-18. Rencana commit di bawah adalah
+> snapshot tahap implementasi awal; beberapa status dan langkahnya sudah
+> superseded oleh kode/log tahap 3b terbaru. Gunakan roadmap aktif di
+> [PROGRESS.md](PROGRESS.md) dan rencana pada status terbaru dokumen ini; jangan
+> mengeksekusi daftar commit lama secara otomatis.
 
 ### 8.1 Rencana commit bertahap (tiap commit dapat dibuild bersih)
 
@@ -233,8 +275,8 @@ Dicetak setiap 1 detik dari `main.c` setelah pembacaan snapshot atomik (seperti 
 1. **Commit 1 — `feat(audio): add lock-free SPSC frame ring buffer and i2s_pack_frame`:** modul ring buffer statis `1024` frame, fungsi tunggal `i2s_pack_frame()`, konstanta `OUTPUT_ATTEN_DB = -20`, serta fade-in/out Q15; belum dipakai jalur audio.
 2. **Commit 2 — `feat(usb): drain UAC2 OUT packets in tud_audio_rx_done_isr and track lifecycle`:** sambungkan `tud_audio_rx_done_isr()`, `alt=0/1`, `SET_CUR` rate, `unmount/suspend/resume`, dan telemetri USB/ring. Konsumen sementara berada di DMA IRQ: meminta 48 frame per blok, membuang sampel, dan menghitung underrun virtual; keluaran nada/senyap I2S tidak berubah. Ukur `max_irq_us` melalui telemetri setelah perubahan. **Berhenti, push, laporkan; pengguna menguji aliran USB.**
 3. **Commit 3 — `feat(i2s): consume USB ring in DMA IRQ at fixed 48 kHz`:** integrasikan konsumsi ring di `DMA_IRQ_0`, matikan nada uji saat `alt=1` pertama, fade-in, atenuasi, urutan kanan-kiri melalui `i2s_pack_frame`, serta telemetri `underruns`, `slips`, `atten_db`, `state`; hapus konsumen sementara. **Berhenti, push, laporkan.**
-3b. **Commit 3b — `feat(i2s): add slow ring-fill rate trim`:** setelah pengguna melaporkan hasil tes buffer 4096, tambahkan EMA `ring_fill - 1536`, konstanta waktu beberapa detik, batas `RATE_TRIM_MAX_PPM = 400`, dither pembagi, penanganan trim saat PREFILL/underrun, dan telemetri `rate_trim_ppm`. **Rencana; belum dikerjakan.**
-4. **Commit 4 — `feat(i2s): add 44.1 kHz static divider dithering`:** dukungan 44,1 kHz dengan dithering statis dua nilai dan penggantian rate saat berjalan. Implementasi branch tahap 3b sudah terbuild; tes perangkat masih tertunda.
+3b. **Commit 3b — `feat(i2s): add slow ring-fill rate trim`:** rencana lama, belum dikerjakan. Bukan keputusan terkini; opsi rate-matching perlu dibandingkan setelah audit jalur buffer/feedback.
+4. **Commit 4 — `feat(i2s): add 44.1 kHz static divider dithering`:** rencana lama. Implementasi sekarang tercatat pada branch tahap 3b dan rate software 44,1/48 kHz muncul pada log perangkat terbaru; clock fisik dan stabilitas jangka panjang belum diverifikasi.
 5. **Commit 5 — `docs: record stage 3b build and test checklist`:** pembaruan `firmware/README.md`, `docs/PROGRESS.md`, `docs/HANDOVER.md`, dan `docs/KNOWLEDGE.md`; status hanya **terbuild; belum dites di perangkat** kecuali ada laporan pengguna.
 
 Commit 3 memakai fixed divider tanpa trim; trim hanya direncanakan untuk commit 3b setelah uji commit 3. Setiap commit harus dibangun bersih; push dengan nama branch eksplisit dan berhenti pada tiap batas yang ditetapkan. Jangan merge ke `main`.
@@ -285,6 +327,74 @@ Commit 3 memakai fixed divider tanpa trim; trim hanya direncanakan untuk commit 
 - Interpretasi sekitar `125 ppm`, ring turun sekitar `6 frame/s`, dan estimasi kosong dalam `64 detik` adalah inferensi pengguna dari pola tersebut. Perbedaan basis waktu perangkat/SOF host belum diverifikasi independen; audio belum dialirkan ke DAC pada pengujian ini.
 - Uji commit 3, 2026-12-09, log UART 390 detik: ring turun 336 frame (`384` ke `48`) dalam ~57 s (`~6 frame/s`, sekitar 125 ppm relatif), enam underrun yang dikaitkan dengan drift, dan tiga lubang host 17–18 ms yang bertepatan dengan `ring_fill_min=0`. `usb_unexpected_pkt_sizes` naik 0→11. Seluruhnya LAPORAN PENGGUNA; audio terdengar belum dilaporkan, dan sumber clock serta ukuran paket abnormal belum diketahui.
 - **Android 44,1 kHz tersendat (laporan pengguna, 2026-12-10):** pemutaran melalui USB exclusive dilaporkan tersendat; pengguna merekam log UART sekitar 400 detik dengan segmen awal 44,1 kHz dan akhir 48 kHz. Log belum dianalisis independen. Pada baseline `e724ceb`, USB menerima kedua rate, tetapi divider PIO I2S disetel sekali untuk 48 kHz dan callback `SET_CUR` hanya mengubah rate USB serta meminta flush ring. Ketidakcocokan laju adalah hipotesis dari kode, belum dikonfirmasi dengan isi log. Branch tahap 3b kini memiliki implementasi perpindahan 44,1/48 kHz yang terbuild, tetapi belum diverifikasi di perangkat. Prediksi `usb_rx_bytes/s` sekitar `264600` dan 2–3 underrun per detik hanya berlaku untuk perilaku baseline yang tidak mendukung 44,1 kHz; angka itu bukan hasil yang dilaporkan.
+
+
+### Pembaruan log UART terbaru (2026-12-18)
+
+> Editor terakhir: Codex (GPT-6), 2026-12-18.
+
+- `logs/win_441khz.txt`: raw SET_CUR 44100 terlihat; accepted dan `I2S rate
+  applied=44100 Hz`. Segmen RUN 179 status; USB rata-rata `264600 B/s`, DMA
+  `918.9 blok/s`, dithering `662.5 high-block/s`. Parser menghitung drift ring
+  `-5.25 frame/s` (`-119.0 ppm`).
+- `logs/win_48khz.txt`: raw SET_CUR 48000 terlihat dan diterima. Segmen RUN
+  sekitar 181 status; USB `288000 B/s`, DMA sekitar `1000 blok/s`; drift ring
+  `-5.73 frame/s` (`-119.4 ppm`). Iterasi pertama segmen adalah jendela parsial
+  karena stream mulai di tengah jendela, bukan bukti 308 paket hilang.
+- Kedua log mencatat `underruns=0`, `overruns=0`, `txstall=0`, tidak ada ukuran
+  paket anomali dan tidak ada gap USB >2 ms. Parser mengklasifikasikan beberapa
+  jendela sebagai kemungkinan kurang satu paket; itu bukan bukti paket hilang
+  secara fisik. Ring menurun pada kedua rate; asal clock atau metode hitung
+  yang menimbulkan slope tersebut belum dibuktikan.
+- Firmware field `95db8bf-dirty` mengikat log ke source berbasis commit itu
+  dengan perubahan lokal, bukan image bersih yang identitasnya bisa dibuktikan
+  hanya dari baris log. `rate_hz`, divider, dan nilai dithering adalah state
+  software, bukan pengukuran clock fisik.
+
+### Penilaian solusi buffer/feedback dari catatan Gemini
+
+> Editor terakhir: Codex (GPT-6), 2026-12-18.
+
+### Hasil audit source rate-matching (baca-saja, 2026-12-18)
+
+> Editor terakhir: Codex (GPT-6), 2026-12-18.
+
+- Descriptor OUT di `firmware/src/usb_descriptors.h` menyatakan endpoint
+  Adaptive dan data; `firmware/tusb_config.h` menonaktifkan explicit feedback.
+- FIFO OUT TinyUSB berukuran 288 byte. Driver menyalin paket ke FIFO, lalu
+  callback USB segera membaca paket itu dan mengubahnya menjadi frame ring
+  aplikasi. Karena update feedback `FIFO_COUNT` terjadi sebelum callback,
+  mode tersebut mengukur isi FIFO sesaat, bukan tren ring aplikasi.
+- I2S mengubah divider saat rate host berubah, tetapi tidak menyesuaikan laju
+  terus-menerus berdasarkan level ring. Secara arsitektur, koreksi clock lokal
+  berbasis occupancy lebih langsung cocok dengan endpoint Adaptive saat ini.
+  Pilihan lain adalah asynchronous sink + explicit feedback ke host; ini
+  memerlukan perubahan descriptor/endpoint. Belum ada implementasi yang dipilih.
+- Slope parser adalah regresi atas titik tengah `ring_fill_min/max` tiap
+  jendela RUN. Tren log mendukung dugaan ring menyusut, tetapi estimasi ppm
+  bukan pengukuran frekuensi clock atau fill rata-rata kontinu.
+
+- Prefill membantu saat stream baru mulai; FIFO/ring yang lebih besar menambah
+  toleransi terhadap lubang data host. Keduanya tidak menghapus drift rata-rata
+  yang terus menguras ring.
+- Panduan feedback TinyUSB/Espressif yang mengatur FIFO ke sekitar 50% merujuk
+  FIFO software EP OUT TinyUSB. Proyek juga memiliki ring aplikasi 4096 frame
+  dengan prefill 1536 frame; feedback internal FIFO tidak otomatis melihat
+  ring aplikasi bila paket segera dipindah ke ring tersebut.
+- `AUDIO_FEEDBACK_METHOD_FIFO_COUNT` adalah opsi, bukan solusi otomatis.
+  Audit harus memastikan FIFO mana yang diukur, kapan aplikasi membacanya,
+  bagaimana nilai rate berubah, dan apakah loop host stabil pada sistem operasi
+  target. Format feedback tidak boleh disimpulkan universal dari catatan Gemini;
+  cocokkan UAC2/full-speed, descriptor, versi TinyUSB vendored, dan quirk host.
+- Saran reset stream setelah idle 100 ms adalah heuristik, bukan aturan UAC
+  universal. Rate 88,2/96 kHz memiliki payload PCM24 packed yang secara hitungan
+  di bawah batas 1023 B/frame full-speed, tetapi dukungan descriptor, buffer,
+  feedback, dan I2S belum ada/terverifikasi di proyek ini.
+
+**Rencana teknis belum diputuskan:** audit source sudah selesai; berikutnya
+bandingkan trim laju I2S lokal berbasis isi ring dengan migrasi ke explicit
+feedback. Perubahan endpoint/descriptor atau timing I2S memerlukan persetujuan
+pengguna. Belum ada patch rate-matching.
 
 ### Asumsi desain
 - USB host mengirim paket isochronous setiap 1 ms; prefill `1536` frame (~32 ms) dan kapasitas total `4096` frame (~85,3 ms) ditujukan untuk memberi headroom terhadap jeda data. Ketahanan nyata terhadap pola jitter host masih perlu diuji di perangkat.

@@ -57,6 +57,7 @@ int main(void)
     uint32_t iteration = 0;
     uint32_t previous_dma_blocks = 0;
     uint64_t previous_usb_rx_bytes = 0;
+    uint32_t last_logged_applied_rate_hz = 0;
     bool indicator_state = false;
     bool last_tone_active = false;
     uint64_t next_report_us = time_us_64() + 1000000;
@@ -65,6 +66,13 @@ int main(void)
         tud_task();
         if (i2s_started) {
             i2s_tone_poll();
+            const uint32_t applied_rate_hz = i2s_tone_sample_rate_hz();
+            if (applied_rate_hz != last_logged_applied_rate_hz) {
+                printf(
+                    "I2S rate applied=%" PRIu32 " Hz\r\n",
+                    applied_rate_hz);
+                last_logged_applied_rate_hz = applied_rate_hz;
+            }
         }
 
         const uint64_t now_us = time_us_64();
@@ -103,6 +111,7 @@ int main(void)
                 " usb_frames_total=%llu"
                 " usb_unexpected_pkt_sizes=%" PRIu32
                 " overruns=%" PRIu32
+                " feedback_ppm=%" PRId32
                 " usb_gap_max_us=%" PRIu32
                 " usb_gaps_over_2ms=%" PRIu32
                 " usb_last_unexpected_size=%u"
@@ -115,6 +124,7 @@ int main(void)
                 (unsigned long long)usb_stats.frames_total,
                 usb_stats.unexpected_pkt_sizes,
                 usb_stats.overruns,
+                usb_stats.feedback_ppm,
                 usb_stats.gap_max_us,
                 usb_stats.gaps_over_2ms,
                 (unsigned)usb_stats.last_unexpected_size,

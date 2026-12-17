@@ -11,6 +11,7 @@ typedef struct {
     uint64_t frames_total;
     uint32_t unexpected_pkt_sizes;
     uint32_t overruns;
+    int32_t feedback_ppm;
     uint32_t gap_max_us;
     uint32_t gaps_over_2ms;
     uint16_t last_unexpected_size;
@@ -18,6 +19,7 @@ typedef struct {
 } usb_audio_stats_t;
 
 bool usb_audio_stream_active(void);
+void usb_audio_feedback_set_rate(uint32_t sample_rate_hz);
 usb_audio_stats_t usb_audio_take_stats(void);
 
 #endif

@@ -481,5 +481,143 @@ bersumber dari instruksi pengguna tanggal 2026-12-07.
       menghapus atenuasi tanpa pengganti kendali volume.
     - **Belum dikerjakan:** trim laju sekitar 125 ppm, HID volume, dan
       endpoint feedback. Seluruh laporan di atas adalah laporan pengguna,
-      bukan verifikasi independen; audio 44,1 kHz dan buffer baru tetap perlu
-      diuji pada perangkat.
+      bukan verifikasi independen; lihat pembaruan log yang lebih baru di
+      bawah.
+
+## Temuan terkini: drift ring, feedback USB, dan rencana (2026-12-18)
+
+> Editor terakhir: Codex (GPT-6), 2026-12-18.
+
+### Audit source rate-matching (baca-saja, 2026-12-18)
+
+> Editor terakhir: Codex (GPT-6), 2026-12-18.
+
+- `firmware/src/usb_descriptors.h` memberi endpoint isochronous OUT atribut
+  `TUSB_ISO_EP_ATT_ADAPTIVE | TUSB_ISO_EP_ATT_DATA`; ini endpoint data Adaptive,
+  bukan endpoint asynchronous dengan explicit feedback.
+- `firmware/tusb_config.h` menyetel `CFG_TUD_AUDIO_ENABLE_FEEDBACK_EP=0`,
+  `CFG_TUD_AUDIO_ENABLE_EP_IN=0`, dan FIFO OUT TinyUSB maksimum maupun software
+  sebesar 288 byte. Tidak ada endpoint feedback pada descriptor konfigurasi ini.
+- `tud_audio_rx_done_isr()` pada `firmware/src/usb_device.c` membaca paket dari
+  FIFO TinyUSB dan memindahkan frame ke ring aplikasi. Pada TinyUSB vendored,
+  `audiod_rx_xfer_isr()` menulis paket ke FIFO, menjadwalkan transfer berikut,
+  menjalankan update FIFO_COUNT (jika feedback diaktifkan), lalu memanggil
+  callback aplikasi. Karena callback segera membaca `n_bytes_received`, FIFO
+  tersebut hanya berisi paket sesaat; FIFO_COUNT biasa tidak mewakili tren ring
+  aplikasi 4096 frame pada arsitektur ini.
+- `firmware/src/i2s_tone.c` menerapkan divider nominal setelah rate SET_CUR dan
+  mempertahankan 48 kHz tetap atau dithering statis 44,1 kHz. Tidak ditemukan
+  loop kendali yang mengoreksi laju I2S berdasarkan occupancy ring. Maka buffer
+  mampu menunda underrun tetapi tidak mengoreksi selisih laju rata-rata.
+- Descriptor Adaptive membuat koreksi clock di sisi sink lokal (mengikuti
+  suplai USB) kandidat yang paling konsisten dengan profil saat ini. Mengubah
+  ke asynchronous sink + explicit feedback adalah alternatif arsitektural yang
+  memerlukan desain endpoint/descriptor baru dan validasi host.
+- `tools/summarize_log.py` menghitung slope dari regresi nilai tengah
+  `(ring_fill_min + ring_fill_max) / 2` per jendela RUN, bukan dari sampel fill
+  sesaat atau rata-rata fill kontinu. Tren turun tampak pada min, max, dan titik
+  tengah, sehingga indikasi drift tetap berguna; nilai ppm harus disebut
+  **estimasi occupancy**, bukan pengukuran clock.
+
+**Kesimpulan audit:** ada alasan arsitektural yang masuk akal untuk penurunan
+ring—endpoint menyatakan Adaptive, sementara laju I2S hanya nominal dan tidak
+ditrim untuk mengikuti data masuk. Log menunjukkan tren yang konsisten, tetapi
+tidak mengisolasi akurasi clock maupun menyingkirkan bias telemetry. Belum ada
+perubahan firmware atau solusi yang diputuskan.
+
+### Bukti dari log Pico
+
+- Log [win_441khz.txt](../logs/win_441khz.txt) dan
+  [win_48khz.txt](../logs/win_48khz.txt) masing-masing melaporkan
+  `fw=95db8bf-dirty`. HEAD repo adalah `95db8bfd597ec831a86e465225210c4dd83ed406`,
+  tetapi akhiran `-dirty` berarti source saat build memiliki perubahan lokal;
+  log bukan identitas build bersih yang sepenuhnya dapat direproduksi.
+- 44,1 kHz: raw UAC2 SET_CUR tercatat; callback mencatat requested/accepted
+  `44100`, lalu UART mencatat `I2S rate applied=44100 Hz`. Segmen RUN sekitar
+  179 detik; USB sekitar `264600 B/s`, rate telemetry `44100`, DMA rata-rata
+  `918.9 blok/s`, dan `dither_high_blocks` naik rata-rata `662.5/s`.
+- 48 kHz: raw SET_CUR tercatat dan `48000` diterima. Segmen RUN sekitar
+  181 detik; USB sekitar `288000 B/s`, rate telemetry `48000`, dan DMA sekitar
+  `1000 blok/s`.
+- Kedua log mencatat nol kenaikan `underruns`, `overruns`, `txstall`, paket
+  anomali, dan gap USB yang melebihi 2 ms selama segmen yang dianalisis.
+  Parser menandai sejumlah interval dengan kemungkinan kurang satu paket;
+  ini klasifikasi dari penghitung byte per jendela, bukan bukti analizer USB
+  bahwa paket fisik hilang.
+- Isi ring turun pada kedua rate: sekitar `−5.25 frame/s` (`−119.0 ppm`) pada
+  44,1 kHz dan `−5.73 frame/s` (`−119.4 ppm`) pada 48 kHz. Nilai ini dihitung
+  oleh `tools/summarize_log.py` dari tren ring log. Kesamaan besarnya
+  menguatkan dugaan ada selisih laju relatif atau perbedaan basis hitung,
+  tetapi tidak menentukan clock mana yang menjadi sumbernya.
+- `rate_hz`, `i2s_rate`, divider, dan `dither_high_blocks` adalah telemetry
+  software. Tidak ada pengukuran fisik clock I2S pada log ini. Nol underrun
+  selama sekitar tiga menit juga tidak membuktikan pemutaran jangka panjang
+  stabil; ekstrapolasi waktu sampai ring kosong bukan hasil pengukuran.
+- Bukti baru ini menggantikan dugaan lama untuk sesi log ini bahwa SET_CUR
+  44,1 kHz tidak sampai/diterapkan. Bukti tersebut tidak menghapus laporan
+  underrun lama di ESP32 atau menjamin audio terbaru tidak tersendat secara
+  terdengar.
+
+### Penilaian catatan Gemini `buffer underun-v2.md`
+
+- **Didukung secara prinsip:** host USB dan clock lokal I2S bisa berbeda;
+  pre-fill mengurangi risiko kosong saat stream baru mulai; buffer lebih besar
+  menyerap jeda host, tetapi tidak meniadakan drift permanen. UAC2 asynchronous
+  speaker biasanya memakai feedback endpoint untuk membantu host menyesuaikan
+  jumlah sampel.
+- **Jangan samakan dua FIFO:** panduan Espressif tentang setengah FIFO merujuk
+  FIFO software UAC/TinyUSB. Pico memiliki ring aplikasi audio 4096 frame dan
+  pre-fill 1536 frame, terpisah dari FIFO EP OUT TinyUSB. Menaikkan pre-fill ke
+  setengah kapasitas atau memakai `AUDIO_FEEDBACK_METHOD_FIFO_COUNT` tanpa
+  memahami buffer yang sedang dipantau belum tentu memperbaiki drift ring
+  aplikasi.
+- TinyUSB menjelaskan `FIFO_COUNT` sebagai feedback berdasarkan level FIFO
+  software OUT, dengan target default setengah FIFO; metode ini tidak otomatis
+  mengukur clock I2S fisik. Bila audio segera dipindah dari FIFO TinyUSB ke
+  ring aplikasi, audit harus memastikan loop feedback melihat buffer yang
+  benar-benar mencerminkan selisih laju USB dan I2S.
+- Klaim format feedback “Windows harus 16.16 dan Android menerima 16.16” tidak
+  diperlakukan sebagai aturan lintas-host yang sudah terbukti. Cocokkan UAC2,
+  full-speed, quirk OS, descriptor endpoint, serta versi TinyUSB yang benar-
+  benar dipakai. Dokumentasi TinyUSB saat ini menyebut 4-byte 16.16 untuk UAC2;
+  repo vendored dan host aktual tetap perlu diaudit sebelum dipilih.
+- Ambang “tidak ada data selama 100 ms berarti stream baru” adalah heuristik
+  implementasi, bukan persyaratan umum UAC. Nilai itu tidak boleh dimasukkan
+  tanpa memeriksa dampaknya terhadap pause/seek dan state stream.
+- Hitungan payload PCM24 stereo packed adalah 6 byte/frame: nominal 576 B/ms
+  pada 96 kHz, sebelum headroom paket. Secara teori berada di bawah batas
+  full-speed 1023 B/frame, tetapi itu hanya hitungan payload; descriptor,
+  ukuran endpoint/FIFO, feedback, bandwidth gabungan, dan jalur I2S 88,2/96
+  kHz tetap belum diverifikasi pada proyek ini.
+
+### Arah kerja yang belum diputuskan
+
+Audit baca-saja source selesai. Berikutnya bandingkan: (1) koreksi laju lokal
+I2S berbasis occupancy ring, yang selaras dengan descriptor Adaptive saat ini,
+atau (2) mengubah sink menjadi asynchronous dengan explicit feedback yang
+mencerminkan konsumsi I2S/ring. Keduanya belum dipilih. Feedback memerlukan
+perubahan endpoint/descriptor; trim lokal mengubah timing I2S. Jangan
+mengimplementasikan salah satunya tanpa persetujuan pengguna.
+
+Rujukan primer/implementasi:
+
+- [USB Audio Class 2 specification, synchronization types](https://www.usb.org/sites/default/files/Audio2_with_Errata_and_ECN_through_Apr_2_2025.pdf)
+- [TinyUSB Audio class documentation](https://docs.tinyusb.org/en/latest/reference/class/audio.html)
+- [TinyUSB UAC2 speaker with feedback example](https://github.com/hathach/tinyusb/tree/master/examples/device/uac2_speaker_fb)
+- [Espressif TinyUSB application guide, feedback and pre-fill](https://docs.espressif.com/projects/esp-iot-solution/en/latest/usb/usb_overview/tinyusb_guide.html)
+- [RP2350 UAC2/I2S example with 48 kHz feedback](https://github.com/DaleFarnsworth/rp2350keyer)
+- [pico-dac3: 44.1/48/88.2/96 kHz and explicit feedback](https://github.com/td2sk/pico-dac3); project README says RP2040 hardware-tested, RP2350 support build-tested only.
+
+## Status implementasi async sink (2026-12-18)
+
+Prototype descriptor asynchronous + feedback manual berbasis ring aplikasi
+diterapkan pada branch `fw/stage3b-async-feedback`. Implementasi hanya
+mendukung rate 44,1/48 kHz; 96 kHz belum tersedia. Build berhasil dan parser
+log mencatat `feedback_ppm`, tetapi perangkat belum diflash atau diuji. Ini
+belum membuktikan feedback dikenali host atau menghilangkan drift/underrun.
+Build disalin ke `firmware/build/async-feedback/` pada checkout utama; branch
+baseline tetap tidak diubah/di-merge ke `main`. Lihat
+[ASYNC_SINK_USB_BANDWIDTH.md](ASYNC_SINK_USB_BANDWIDTH.md) untuk detail dan
+status validasi.
+
+**Editor terakhir bagian ini:** Codex (GPT-6), 2026-12-18.

@@ -1,13 +1,44 @@
-# Firmware Pico DAC: bring-up USB dan nada I2S
+# Firmware Pico DAC: USB audio, I2S, dan diagnostik
 
-Firmware tahap 1, enumerasi UAC2 playback-only + CDC-ACM tahap 2, serta nada
-uji I2S 48 kHz tahap 3a sudah digabung ke `main`. Cabang
-`fw/stage-oled-buttons` menambahkan driver OLED I2C1 (`0x3C`), driver 4 tombol
-aktif-rendah, dan layar uji sambil tetap menjalankan nada uji I2S dan log
-UART per detik. Ini belum merupakan jalur audio USB ke DAC: paket audio USB
-tetap dibuang, dan DSP maupun UI menu penuh belum diimplementasikan. Hasil tes
-tahap 1, 2, dan 3a di bawah adalah laporan pengguna dan belum diverifikasi
-dengan alat ukur.
+> Branch eksperimen `fw/stage3b-async-feedback` menambahkan asynchronous sink
+> untuk 44,1/48 kHz. Build tersedia di `firmware/build/async-feedback/`, tetapi
+> belum diflash atau diuji pada perangkat. Firmware belum mendukung 96 kHz;
+> jangan merge ke `main` sebelum gerbang uji pada
+> [dokumen eksperimen](../docs/ASYNC_SINK_USB_BANDWIDTH.md) terpenuhi.
+>
+> **Editor terakhir pembaruan:** Codex (GPT-6), 2026-12-18.
+
+`main` adalah baseline bring-up, UAC2/CDC, dan nada uji I2S 48 kHz. Branch
+`fw/stage3b-usb-audio` mengalirkan USB audio ke I2S dan mendukung 44,1/48 kHz.
+Build diagnostik lokal berhasil, tetapi file log menyatakan `fw=95db8bf-dirty`;
+karena source punya perubahan lokal, identitas bersih yang persis belum
+terbukti hanya dari log.
+
+> Editor terakhir: Codex (GPT-6), 2026-12-18.
+
+## Status playback 44,1/48 kHz terbaru (2026-12-18)
+
+> Editor terakhir: Codex (GPT-6), 2026-12-18.
+
+Log [win_441khz.txt](../logs/win_441khz.txt) mencatat raw SET_CUR 44100,
+`accepted=44100`, dan `I2S rate applied=44100 Hz`; log
+[win_48khz.txt](../logs/win_48khz.txt) mencatat SET_CUR 48000 diterima. Pada
+segmen playback sekitar 179/181 detik tidak ada kenaikan counter underrun,
+overrun, TXSTALL, packet anomali, atau gap USB >2 ms.
+
+Namun ring turun sekitar `-5.25 frame/s` (`-119 ppm`) pada 44,1 kHz dan
+`-5.73 frame/s` (`-119.4 ppm`) pada 48 kHz, berdasarkan
+`tools/summarize_log.py`. Ini indikasi tren drift atau perbedaan basis hitung;
+sumber clock belum diketahui. Telemetry rate adalah nilai software, bukan
+pengukuran fisik clock. Stabilitas jangka panjang belum terbukti, jadi jangan
+menyebut firmware final/stabil atau melanjutkan ke DSP/88,2/96 kHz dulu.
+
+Langkah selanjutnya adalah audit read-only descriptor/synchronization type,
+feedback endpoint, TinyUSB FIFO, ring aplikasi, dan laju konsumsi I2S. Feedback
+FIFO TinyUSB tidak otomatis mengendalikan ring aplikasi; tentukan buffer yang
+benar sebelum memilih solusi. Tidak ada tes ulang panjang yang diminta saat ini.
+Rencana lengkap: [docs/PROGRESS.md](../docs/PROGRESS.md) dan
+[docs/STAGE3B_DESIGN.md](../docs/STAGE3B_DESIGN.md).
 
 ## Target dan toolchain
 

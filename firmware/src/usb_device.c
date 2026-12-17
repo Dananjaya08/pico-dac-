@@ -10,6 +10,9 @@
 #include "usb_device.h"
 
 #define AUDIO_FRAME_BYTES 6u
+#define AUDIO_FEEDBACK_TARGET_FRAMES 2048u
+#define AUDIO_FEEDBACK_MAX_CORRECTION_PPM 400
+#define AUDIO_FEEDBACK_FILTER_SHIFT 4u
 
 static uint8_t audio_rx_packet[CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX];
 static volatile bool audio_stream_is_active;
@@ -25,6 +28,12 @@ static volatile uint32_t usb_stream_generation;
 static uint32_t usb_last_rx_callback_us;
 static bool usb_have_previous_rx_callback;
 static uint32_t usb_rx_generation_seen;
+static volatile uint32_t feedback_nominal_q16 = 3145728u;
+static volatile int32_t feedback_correction_ppm;
+static uint32_t feedback_fill_q8;
+static bool feedback_fill_initialized;
+
+static bool supported_sample_rate(uint32_t sample_rate);
 
 static void record_unexpected_packet_size(uint16_t size)
 {
@@ -63,6 +72,103 @@ static int32_t decode_pcm24_le(const uint8_t *sample)
 static bool supported_sample_rate(uint32_t sample_rate)
 {
     return sample_rate == 44100 || sample_rate == 48000;
+}
+
+static uint32_t audio_feedback_nominal_q16(uint32_t sample_rate_hz)
+{
+    return (uint32_t)(((uint64_t)sample_rate_hz << 16) / 1000u);
+}
+
+static void reset_audio_feedback_controller(uint32_t sample_rate_hz)
+{
+    feedback_nominal_q16 = audio_feedback_nominal_q16(sample_rate_hz);
+    feedback_correction_ppm = 0;
+    feedback_fill_q8 = audio_ring_fill_snapshot() << 8;
+    feedback_fill_initialized = true;
+    (void)tud_audio_fb_set(feedback_nominal_q16);
+}
+
+void usb_audio_feedback_set_rate(uint32_t sample_rate_hz)
+{
+    if (supported_sample_rate(sample_rate_hz)) {
+        reset_audio_feedback_controller(sample_rate_hz);
+    }
+}
+
+void tud_audio_feedback_params_cb(
+    uint8_t func_id,
+    uint8_t alt_itf,
+    audio_feedback_params_t *feedback_param)
+{
+    (void)func_id;
+    (void)alt_itf;
+
+    const uint32_t sample_rate_hz = i2s_tone_requested_rate_hz();
+    feedback_param->method = AUDIO_FEEDBACK_METHOD_FREQUENCY_FIXED;
+    feedback_param->sample_freq = sample_rate_hz;
+    feedback_param->frequency.mclk_freq = 150000000u;
+    reset_audio_feedback_controller(sample_rate_hz);
+}
+
+TU_ATTR_FAST_FUNC void tud_audio_feedback_interval_isr(
+    uint8_t func_id,
+    uint32_t frame_number,
+    uint8_t interval_shift)
+{
+    (void)frame_number;
+    (void)interval_shift;
+    if (func_id != 0u || !audio_stream_is_active) {
+        return;
+    }
+
+    const uint32_t fill_q8 = audio_ring_fill_snapshot() << 8;
+    if (!feedback_fill_initialized) {
+        feedback_fill_q8 = fill_q8;
+        feedback_fill_initialized = true;
+    } else {
+        const int32_t fill_delta_q8 =
+            (int32_t)fill_q8 - (int32_t)feedback_fill_q8;
+        feedback_fill_q8 = (uint32_t)(
+            (int32_t)feedback_fill_q8 +
+            fill_delta_q8 / (1u << AUDIO_FEEDBACK_FILTER_SHIFT));
+    }
+
+    const int32_t fill_error_q8 =
+        (int32_t)(AUDIO_FEEDBACK_TARGET_FRAMES << 8) -
+        (int32_t)feedback_fill_q8;
+    int32_t correction_ppm = fill_error_q8 / 256;
+    if (correction_ppm > AUDIO_FEEDBACK_MAX_CORRECTION_PPM) {
+        correction_ppm = AUDIO_FEEDBACK_MAX_CORRECTION_PPM;
+    } else if (correction_ppm < -AUDIO_FEEDBACK_MAX_CORRECTION_PPM) {
+        correction_ppm = -AUDIO_FEEDBACK_MAX_CORRECTION_PPM;
+    }
+    feedback_correction_ppm = correction_ppm;
+
+    const uint32_t nominal_q16 = feedback_nominal_q16;
+    const int32_t correction_q16 =
+        ((int32_t)nominal_q16 * correction_ppm) / 1000000;
+    (void)tud_audio_fb_set(
+        (uint32_t)((int32_t)nominal_q16 + correction_q16));
+}
+
+void tud_control_request_debug_cb(
+    uint8_t rhport,
+    tusb_control_request_t const *request)
+{
+    (void)rhport;
+
+    if (TU_U16_HIGH(request->wValue) != AUDIO20_CS_CTRL_SAM_FREQ) {
+        return;
+    }
+
+    printf(
+        "USB UAC2 clock EP0 bmRequestType=0x%02x"
+        " bRequest=0x%02x wValue=0x%04x wIndex=0x%04x wLength=%u\r\n",
+        (unsigned)request->bmRequestType,
+        (unsigned)request->bRequest,
+        (unsigned)request->wValue,
+        (unsigned)request->wIndex,
+        (unsigned)request->wLength);
 }
 
 static bool audio_clock_get_request(
@@ -135,7 +241,8 @@ static bool audio_clock_set_request(
         request->bRequest != AUDIO20_CS_REQ_CUR ||
         request->wLength != sizeof(audio20_control_cur_4_t)) {
         printf(
-            "USB rate SET rejected selector=%u request=%u length=%u\r\n",
+            "USB rate SET data_rate=unavailable result=rejected"
+            " selector=%u request=%u length=%u\r\n",
             (unsigned)selector,
             (unsigned)request->bRequest,
             (unsigned)request->wLength);
@@ -155,6 +262,7 @@ static bool audio_clock_set_request(
     }
 
     printf("USB rate SET accepted=%" PRIu32 "\r\n", requested);
+    usb_audio_feedback_set_rate(requested);
     return true;
 }
 
@@ -184,10 +292,26 @@ bool tud_audio_set_req_entity_cb(
         return audio_clock_set_request(rhport, request, buffer);
     }
 
+    const uint8_t selector = TU_U16_HIGH(request->wValue);
+    if (selector == AUDIO20_CS_CTRL_SAM_FREQ &&
+        request->bRequest == AUDIO20_CS_REQ_CUR &&
+        request->wLength == sizeof(audio20_control_cur_4_t)) {
+        const audio20_control_cur_4_t *current =
+            (audio20_control_cur_4_t const *)buffer;
+        const uint32_t requested =
+            tu_le32toh((uint32_t)current->bCur);
+        printf(
+            "USB rate SET data_rate=%" PRIu32
+            " result=rejected reason=entity_%u\r\n",
+            requested,
+            (unsigned)entity);
+        return false;
+    }
+
     printf(
-        "USB audio SET unsupported entity=%u selector=%u\r\n",
+        "USB audio SET unsupported entity=%u selector=%u result=rejected\r\n",
         (unsigned)entity,
-        (unsigned)TU_U16_HIGH(request->wValue));
+        (unsigned)selector);
     return false;
 }
 
@@ -292,6 +416,7 @@ bool tud_audio_set_itf_cb(
         ++usb_stream_generation;
         audio_ring_request_flush();
         audio_stream_is_active = true;
+        usb_audio_feedback_set_rate(i2s_tone_requested_rate_hz());
     }
     return true;
 }
@@ -314,6 +439,7 @@ void tud_mount_cb(void)
 {
     audio_stream_is_active = false;
     audio_ring_request_flush();
+    reset_audio_feedback_controller(i2s_tone_requested_rate_hz());
     printf("USB mount\r\n");
 }
 
@@ -353,6 +479,7 @@ usb_audio_stats_t usb_audio_take_stats(void)
         .frames_total = usb_frames_total,
         .unexpected_pkt_sizes = usb_unexpected_pkt_sizes,
         .overruns = usb_overruns,
+        .feedback_ppm = feedback_correction_ppm,
         .gap_max_us = usb_gap_max_us,
         .gaps_over_2ms = usb_gaps_over_2ms,
         .last_unexpected_size = usb_last_unexpected_size,

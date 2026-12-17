@@ -1,108 +1,97 @@
 # Progres dan Roadmap
 
-## Snapshot
+## Snapshot (diperbarui 2026-12-18)
 
-- **Phase 0 — Bootstrap dokumentasi dan tata kerja: selesai.**
-- Firmware bring-up tahap 1 dan dukungan enumerasi USB tahap 2 tersedia.
-- Perangkat audio Playback, port COM, echo CDC, serta format 44.1/48 kHz
-  dilaporkan terlihat oleh pengguna pada tahap 2; belum diverifikasi independen.
-- Firmware bring-up tahap 1: **lulus di perangkat (laporan pengguna dari log
-  UART), GP15 belum dites**.
-- Build Pico SDK tahap 1: **lulus**; lihat hasil build di
-  [firmware/README.md](../firmware/README.md).
-- Nada uji I2S 48 kHz tahap 3a (`main` @ `29d5dda`, setelah perbaikan
-  `42eabe9ba4613594a850f936cc2743d4e0d89208`): **lulus di perangkat (laporan
-  pengguna): nada kiri 1 kHz dan kanan 2 kHz, tes 10 menit tanpa underrun**.
-  Pada `fw/stage3b-usb-audio`, audio USB ke DAC dan perpindahan I2S 44,1/48
-  kHz **terbuild**. Audio stereo tanpa gangguan terdengar **terverifikasi
-  perangkat (laporan pengguna)**; pengujian firmware dengan ring 4096/pre-fill
-  1536 dan 44,1 kHz **belum dites** dengan identitas firmware terkonfirmasi.
-- Tahap OLED + tombol pada branch `fw/stage-oled-buttons` (`134aca4` /
-  commit kode `29ad9e84c76061b0f02e0cb49eb2a06852e5540f`): **lulus di
-  perangkat (laporan pengguna)** pada 2026-12-10 (bukan pengukuran dengan
-  alat; lihat rincian di bawah dan [firmware/README.md](../firmware/README.md)).
-- Verifikasi perangkat RP2350, pinout, dan wiring dengan alat ukur: **belum
-  dilakukan** (pengguna melaporkan wiring OLED `GP6`/`GP7` dan tombol
-  `GP10`–`GP13` berfungsi pada tes tahap OLED + tombol).
-- Dokumen ini memisahkan status desain, build, dan tes perangkat; klaim
-  perangkat diberi label laporan pengguna atau belum diverifikasi.
+> Editor terakhir: Codex (GPT-6), 2026-12-18.
 
-### Temuan playback USB 44,1 kHz (laporan pengguna, 2026-12-10)
+- `main` tetap baseline stabil proyek saat ini: bring-up, USB UAC2/CDC, dan
+  nada uji I2S 48 kHz. Jangan anggap ini sudah memiliki audio USB passthrough.
+- `fw/stage-oled-buttons` memiliki OLED dan empat tombol; laporan pengguna
+  2026-12-10 menyatakan fungsi dasar tampil/tekan berjalan. Menu penuh,
+  long-press, dan tes lama bersamaan audio belum dilaporkan.
+- `fw/stage3b-usb-audio` mengalirkan USB audio ke I2S dan mendukung rate
+  44,1/48 kHz menurut source/build. Dua log terbaru melaporkan rate diterima
+  dan diterapkan oleh software. Belum ada verifikasi clock fisik.
+- Log 44,1/48 kHz menunjukkan nol counter underrun selama sekitar 179/181
+  detik RUN, tetapi ring turun sekitar 5-6 frame/detik pada keduanya
+  (sekitar 119 ppm dari perhitungan parser). Ini membuat stabilitas jangka
+  panjang **belum terbukti** dan rate-matching menjadi hambatan utama.
+- Prioritas sekarang: audit baca-saja sinkronisasi USB-I2S dan buffer yang
+  benar-benar dikendalikan. Audit source menemukan descriptor Adaptive tanpa
+  feedback, sedangkan clock I2S hanya disetel nominal dan tidak mengikuti
+  occupancy ring. Kandidat awal adalah trim lokal yang sesuai dengan Adaptive;
+  explicit feedback memerlukan desain asynchronous dan descriptor/endpoint
+  berbeda. Solusi belum dipilih. Jangan lanjut ke DSP atau 88,2/96 kHz sebelum
+  stabilisasi 44,1/48 kHz.
+- Semua laporan perangkat tetap diberi label **laporan pengguna**, bukan
+  pengukuran independen. Status terbuild tidak sama dengan status teruji.
 
-Pemutaran musik 44,1 kHz melalui Android USB exclusive dilaporkan tersendat.
-Pengguna merekam log UART sekitar 400 detik, dimulai pada 44,1 kHz dan berakhir
-pada 48 kHz; isi log belum diverifikasi independen. Pada kode `e724ceb`, USB
-menerima 44,1/48 kHz, tetapi I2S tetap memakai divider 48 kHz setelah boot dan
-`SET_CUR` belum mengganti clock I2S. Ketidakcocokan laju ini adalah hipotesis
-berdasarkan kode, bukan penyebab yang dibuktikan oleh log. Jalur I2S 44,1 kHz
-belum didukung pada baseline `e724ceb`. Implementasi pergantian divider I2S saat `SET_CUR`
-terbuild pada `8864689`, tetapi belum dites di perangkat. Jika menguji build
-baseline tanpa perubahan itu, `usb_rx_bytes/s` sekitar `264600` dan 2–3
-underrun per detik adalah tanda yang diharapkan, bukan hasil yang sudah
-diamati.
+## Temuan playback USB 44,1 kHz lama (2026-12-10)
 
-### Status audio USB ke DAC tahap 3b (2026-12-16)
+> Editor terakhir: Codex (GPT-6), 2026-12-18.
 
-- **Drain USB 48 kHz — terverifikasi perangkat (laporan pengguna):**
-  288000 B/s, tanpa ukuran paket aneh. Pola selisih clock ditafsirkan sekitar
-  125 ppm dan ring turun sekitar 6 frame/s; asalnya dari clock host atau Pico
-  **belum diketahui**.
-- **Audio keluaran — terverifikasi perangkat (laporan pengguna):** Spotify,
-  Mornye, dan tes kanal web terdengar dengan kiri/kanan benar, tanpa letupan
-  atau dropout terdengar.
-- **Log 390 detik dari firmware `7767e53` — terverifikasi perangkat (laporan
-  pengguna):** 9 underrun; 6 berjarak sekitar 49–57 detik dan dikaitkan
-  dengan drift, 3 bertepatan dengan lubang data host 17–18 ms. Ring lama 384
-  frame hanya menahan sekitar 8 ms. Ini bukan bukti untuk firmware buffer
-  yang lebih baru.
-- **Ring 4096 frame/pre-fill 1536 frame (~32 ms pada 48 kHz) — terbuild**
-  pada `8864689`, tetapi **belum dites** di perangkat dengan firmware yang
-  identitasnya terkonfirmasi. Log dengan `ring_fill_max=384–433` dan underrun
-  sekitar 54 detik kemungkinan berasal dari firmware lama, sehingga tidak
-  dipakai untuk menilai buffer baru.
-- **44,1 kHz — terbuild** pada `8864689`, tetapi **belum dites** di
-  perangkat. Playback Android exclusive yang tersendat adalah laporan pada
-  firmware tanpa dukungan I2S 44,1 kHz; ketidakcocokan I2S 48 kHz adalah
-  hipotesis dari kode baseline.
-- **Atenuasi `OUTPUT_ATTEN=-20 dB` — terverifikasi perangkat (laporan
-  pengguna):** Windows 100% dilaporkan belum terlalu keras. Pertahankan
-  atenuasi sampai ada pengganti volume.
-- Belum ada trim laju 125 ppm, HID volume, atau endpoint feedback.
+Pengguna sebelumnya melaporkan playback Android USB exclusive 44,1 kHz tersendat.
+Pada firmware baseline lama `e724ceb`, kode menerima rate USB tetapi tidak
+mengganti divider I2S dari 48 kHz; itu menjelaskan dugaan percepatan suara untuk
+firmware **lama** saja. Jangan gunakan hipotesis lama itu untuk menjelaskan dua
+log terbaru: di log baru, SET_CUR 44100 diterima dan telemetry software
+mencatat `I2S rate applied=44100 Hz`. Rincian historis dan batas bukti ada di
+[KNOWLEDGE.md](KNOWLEDGE.md).
+
+## Status audio USB ke DAC tahap 3b (log terbaru diterima 2026-12-18)
+
+> Editor terakhir: Codex (GPT-6), 2026-12-18.
+
+| Temuan | Status bukti |
+|---|---|
+| `win_441khz.txt`: SET_CUR 44100 accepted; `I2S rate applied=44100`; USB sekitar 264600 B/s; DMA sekitar 918.9 blok/s; dither sekitar 662.5/s. | Terlihat di log UART pengguna; rate terapan adalah telemetry software, bukan clock meter. |
+| `win_48khz.txt`: SET_CUR 48000 accepted; USB 288000 B/s; DMA sekitar 1000 blok/s. | Terlihat di log UART pengguna; jendela awal stream parsial tidak dihitung sebagai kehilangan ratusan paket. |
+| Counter underrun, overrun, TXSTALL, ukuran paket anomali, dan USB gap >2 ms tidak meningkat selama segmen playback yang direkam. | Terlihat di log pengguna; bukan jaminan tidak ada semua jenis gangguan terdengar atau jaminan jangka panjang. |
+| Ring menurun sekitar `-5.25 frame/s` (`-119.0 ppm`) pada 44,1 kHz dan `-5.73 frame/s` (`-119.4 ppm`) pada 48 kHz. | Estimasi `tools/summarize_log.py` dari regresi titik tengah min/max per jendela; tren occupancy, bukan pengukuran clock atau rata-rata fill kontinu. Klasifikasi kemungkinan satu paket kurang bukan bukti paket fisik hilang. |
+| Kedua log menunjukkan `fw=95db8bf-dirty`. | Mengidentifikasi source berbasis HEAD `95db8bf` dengan perubahan lokal; bukan build bersih/reproducible ID. |
+
+**Kesimpulan kerja:** masalah lama tetap menghantui dalam bentuk tren penurunan
+ring yang serupa di ESP32 dan Pico, tetapi sumber teknis spesifik belum terbukti.
+Jangan menyimpulkan RP2350 bermasalah atau menyalahkan satu clock tanpa audit /
+pengukuran sesuai. Lihat [HANDOVER.md](HANDOVER.md) dan
+[KNOWLEDGE.md](KNOWLEDGE.md) untuk interpretasi rinci.
 
 ## Roadmap
 
-1. Riset port: SDK/stack USB, PIO I2S, DMA, clocking, debug, dan validasi
-   pinout/wiring — **sebagian dikerjakan** untuk enumerasi USB dan nada uji
-   48 kHz; riset jalur audio USB/DSP serta verifikasi pinout/wiring tetap
-   tertunda.
-2. Bring-up USB UAC2 + CDC: perangkat audio Playback, port COM, echo CDC,
-   serta format 44.1/48 kHz **dilaporkan terlihat oleh pengguna; belum
-   diverifikasi independen**. Audio mengalir, Android, 88.2/96 kHz, dan
-   feedback **belum diuji**.
-3. Audio 48 kHz dari USB ke PCM5102A melalui PIO I2S (tahap 3b) —
-   implementasi **terbuild** dan audio tanpa gangguan terdengar
-   **terverifikasi perangkat (laporan pengguna)**. Tes ring 4096/pre-fill
-   1536 dengan firmware terkonfirmasi dan tes 44,1 kHz **belum dites**.
-   Nada mandiri I2S
-   tahap 3a pada branch eksperimen berstatus **lulus di perangkat (laporan
-   pengguna): nada kiri 1 kHz dan kanan 2 kHz, tes 10 menit tanpa underrun**
-   (pengukuran dengan alat belum dilakukan).
-4. DSP biquad float pada M33; ukur budget dan worst-case di perangkat —
-   **belum dikerjakan**.
-5. CDC + app: state dan kontrol tanpa desinkronisasi dengan kontrol lokal —
-   **belum dikerjakan**.
-6. OLED dan tombol: driver I2C1 OLED, 4 tombol debounced, dan layar uji
-   pada branch `fw/stage-oled-buttons` — **lulus di perangkat (laporan
-   pengguna)**. Tombol tekan lama (long press), UX antarmuka menu lengkap, dan
-   paritas profil dengan aplikasi — **belum dikerjakan / belum diuji**.
-7. Evaluasi 88.2/96 kHz setelah USB, FIFO/buffer, clock, dan DSP terukur —
-   **belum dikerjakan**.
-8. Riset HID Consumer Control untuk volume host — **belum dikerjakan**.
-9. Sinkronisasi revisi (`rev`), `get_status`, ACK echo, paritas profil, dan
-   `set_all` sebagai protokol v2; belum ada perubahan perilaku protokol —
-   **belum dikerjakan**.
+> Editor terakhir: Codex (GPT-6), 2026-12-18.
 
-### Urutan pekerjaan DSP
+1. **Audit arsitektur rate-matching (baca-saja) — source selesai:** descriptor
+   menyatakan Adaptive, feedback endpoint tidak ada/disabled, dan jalur callback
+   memindahkan paket dari FIFO TinyUSB 288 byte ke ring aplikasi 4096 frame.
+   Clock I2S menerapkan rate nominal dari SET_CUR tanpa koreksi berkelanjutan.
+   Estimasi ring dari parser adalah proxy titik tengah min/max per jendela.
+2. **Tentukan solusi bersama pengguna:** kandidat paling selaras dengan
+   descriptor saat ini adalah trim I2S lokal berbasis occupancy ring. Alternatif
+   explicit feedback berarti merancang sink asynchronous dan mengubah
+   descriptor/endpoint. Bandingkan stabilitas, host, dampak timing/audio, dan
+   telemetry sebelum memilih; belum ada solusi yang disetujui.
+3. **Stabilkan playback 44,1/48 kHz tanpa DSP:** perubahan kecil di branch
+   eksperimen; jangan mengubah descriptor, PID, FIFO/paket, timing I2S, atau
+   format CDC tanpa persetujuan. Tentukan kriteria stabilitas sebelum klaim
+   siap. Jangan minta tes panjang baru sebelum ada build/pertanyaan spesifik.
+4. **Siapkan baseline produk:** setelah rate-matching lulus kriteria, hilangkan
+   nada uji untuk mode produk dan gunakan OLED/empat tombol tanpa mengganggu
+   audio. Verifikasi desain UI terpisah dari kerja rate-matching.
+5. **Promosikan baseline tanpa DSP ke `main`** hanya setelah perubahan direview
+   dan bukti yang disepakati lengkap. `main` tidak otomatis berubah hanya
+   karena branch eksperimen berjalan.
+6. **Branch DSP 44,1/48 kHz:** terapkan filter/smoothing dan ukur beban serta
+   worst-case setelah baseline audio stabil.
+7. **Branch eksperimen 88,2/96 kHz:** evaluasi descriptor, endpoint/FIFO,
+   payload, I2S/clock, feedback, SRAM dan beban DSP. Jangan menganggap hitungan
+   payload saja sebagai bukti dukungan.
+8. Fitur lain (CDC/app, preset, HID volume, sinkronisasi state) dijadwalkan
+   setelah prioritas audio dan keputusan produk terkait.
+
+### Urutan pekerjaan DSP (setelah baseline audio 44,1/48 kHz stabil)
+
+> Editor terakhir: Codex (GPT-6), 2026-12-18.
+
 
 1. Smoothing gain — **belum dikerjakan**.
 2. Smoothing PEQ dengan crossfade dua rantai filter dan state terpisah —
@@ -114,6 +103,8 @@ diamati.
 7. Filter digital — **belum dikerjakan; ditunda**.
 
 ## Status bring-up
+
+> Editor terakhir: Codex (GPT-6), 2026-12-18.
 
 1. Bring-up tahap 1 (clock dan UART): **lulus di perangkat (laporan pengguna
    dari log UART), GP15 belum dites**.
@@ -147,8 +138,9 @@ diamati.
      dari aplikasi, bukan clock DAC).
    - **Tetap BELUM dilakukan:** level keluaran, timing I2S terukur (tidak ada
      logic analyzer atau osiloskop), jitter, akurasi frekuensi puluhan ppm,
-     kualitas audio, Android, dan audio dari USB ke DAC (tahap 3b, belum
-     dikerjakan).
+     dan kualitas audio terukur. Playback USB ke DAC sudah direkam dalam log
+     tahap 3b di atas; kestabilan jangka panjang dan kualitas dengarnya tetap
+     belum terbukti.
 
 4. Tahap OLED + tombol pada branch `fw/stage-oled-buttons` (`134aca4` / commit
    kode `29ad9e84c76061b0f02e0cb49eb2a06852e5540f`): **lulus di perangkat
@@ -171,37 +163,28 @@ diamati.
      - Pengguna melaporkan `"semua berjalan dengan baik"`. Layar menampilkan
        judul dan indikator tombol: **teks tegak**.
    - **Tetap BELUM dilakukan:** tes lama (jam-jaman) OLED dan tombol bersamaan
-     dengan audio USB, Android, tombol tekan lama (long press), antarmuka
-     menu, dan audio dari USB ke DAC (tahap 3b).
+     dengan streaming USB tahap 3b, Android, tombol tekan lama (long press),
+     antarmuka menu, serta dampak flush OLED terhadap kestabilan audio.
 
-## Tes perangkat yang tertunda
+## Bukti/perangkat yang masih tertunda
 
-- Verifikasi fisik board, pinout, wiring, level tegangan, dan koneksi PCM5102A
-  dengan alat ukur — **belum dilakukan dengan alat ukur** (wiring OLED
-  `GP6`/`GP7` dan tombol `GP10`–`GP13` dilaporkan berfungsi oleh pengguna pada
-  2026-12-10).
-- Tes lama (jam-jaman) OLED dan tombol bersamaan dengan audio USB, skenario
-  tanpa OLED di `0x3C`, tombol tekan lama (long press), dan antarmuka menu —
-  **belum dilakukan / belum diuji**.
-- Level keluaran, timing I2S terukur (tidak ada logic analyzer atau
-  osiloskop), jitter, akurasi frekuensi puluhan ppm, kualitas audio, dan echo
-  CDC saat I2S aktif — **belum dilakukan / belum diuji**.
-- Tes firmware terkonfirmasi untuk buffer 4096/pre-fill 1536, audio 44,1 kHz,
-  dan perpindahan rate — **belum dites**. Pengujian Android pada firmware
-  baru, 88.2/96 kHz, dan endpoint feedback — **belum dikerjakan**.
-- Penolakan rate di luar 44.1/48 kHz dan verifikasi independen event USB
-  (`mount`, `set_interface`, `GET_RANGE 44100,48000`, `SET rate 48000`
-  dilaporkan terlihat di log UART 2026-12-09 oleh pengguna) — **belum
-  dikonfirmasi secara independen / penolakan rate belum diuji**.
-- Streaming 48 kHz sambil memantau `rx_delta`/counter penerimaan, underrun,
-  cushion output, dan kualitas audio — **belum dikerjakan**.
-- Perubahan state bersamaan dari CDC/app dan kontrol OLED; pastikan state
-  konsisten serta ukur dampak suara — **belum dikerjakan**.
-- Ukur waktu DSP dan beban CPU untuk konfigurasi terberat —
-  **belum dikerjakan**.
-- Uji perubahan sample rate, reconnect host, dan perilaku setelah preset
-  disimpan/dimuat — **belum dikerjakan**.
-- Evaluasi 88.2/96 kHz hanya setelah tahap dasar selesai dan disetujui —
-  **belum dikerjakan**.
-- Uji HID volume hanya jika riset endpoint/PID/host menyatakan layak —
-  **belum dikerjakan**.
+> Editor terakhir: Codex (GPT-6), 2026-12-18.
+
+- Log 44,1/48 kHz sudah diterima dan dianalisis; jangan meminta pengulangan
+  sesi yang sama sekarang. Build log bertanda `95db8bf-dirty`, dan tren ring
+  masih memerlukan audit/solusi rate-matching sebelum kriteria stabilitas bisa
+  dinilai.
+- Setelah solusi disetujui/diimplementasikan: uji perangkat untuk memastikan
+  rate-matching, tren ring, underrun/overrun, dan playback pada host sasaran
+  sesuai kriteria yang disepakati. Durasi dan acceptance threshold belum
+  ditentukan.
+- Verifikasi fisik pinout/wiring, level keluaran, timing I2S, jitter dan
+  akurasi frekuensi dengan alat yang sesuai: belum dilakukan. Wiring OLED
+  GP6/GP7 dan tombol GP10-GP13 dilaporkan berfungsi pengguna pada 2026-12-10;
+  jangan menggeneralisasi laporan itu ke seluruh board/audio wiring.
+- Tes jangka lama OLED/tombol bersamaan dengan audio USB, ketiadaan OLED,
+  long-press dan menu penuh: belum dilaporkan.
+- Penolakan rate di luar 44,1/48 kHz; reconnect/suspend-resume; perubahan
+  sample rate saat streaming; konsistensi state app/CDC/OLED: belum diuji.
+- 88,2/96 kHz, endpoint feedback, DSP/performance worst-case, serta HID volume
+  belum dikerjakan; semuanya menunggu stabilisasi dasar dan keputusan desain.

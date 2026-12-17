@@ -1,11 +1,13 @@
 # Rencana Riset Port RP2350
 
-**Status: dokumen rencana dengan pembaruan setelah implementasi tahap 3a.**
-Tahap 1/2 dan nada uji I2S 48 kHz pada branch `fw/stage3a-i2s-tone` telah
-terbuild; nada I2S belum diuji di perangkat dan bukan audio USB passthrough.
-Klaim spesifikasi chip merujuk ke dokumentasi resmi Raspberry Pi; dukungan
-board SDK tidak membuktikan pinout atau wiring fisik board. Jangan menganggap
-bagian rencana lain sebagai implementasi atau hasil verifikasi.
+**Status per 2026-12-18:** pembaruan ini merevisi rencana lama setelah
+implementasi tahap 3b dan analisis log 44,1/48 kHz. Firmware USB-ke-I2S
+terbuild dan log pengguna mencatat SET_CUR serta rate software diterapkan,
+tetapi ring turun sekitar 5-6 frame/detik pada kedua rate. Stabilitas jangka
+panjang dan sumber selisih laju belum diketahui. Tahap prioritas adalah audit
+rate-matching, bukan DSP atau high-rate.
+
+> Editor terakhir: Codex (GPT-6), 2026-12-18.
 
 ## 1. Toolchain dan target board
 
@@ -56,25 +58,41 @@ mengikuti HID Usage Tables dan dites per host [R17].
 
 ### Sinkronisasi audio
 
-- **Keputusan tahap 2:** UAC2 playback-only adaptive tanpa endpoint feedback,
-  44.1/48 kHz, PCM24 packed stereo, dan CDC-ACM. Descriptor saat ini adalah
-  bring-up enumerasi; aliran audio USB belum diteruskan ke DAC. Rate lain
-  harus ditolak oleh firmware; perilaku aktual dan log USB belum dikonfirmasi
-  seluruhnya di perangkat.
-- Usulan awal asynchronous sink dengan explicit feedback **tidak dipilih**
-  untuk tahap ini. Eksperimen feedback terpisah masih dapat diteliti nanti
-  dengan persetujuan dan PID baru. TinyUSB menjelaskan UAC2 menggunakan nilai
-  feedback 16.16 empat byte dan menyediakan contoh speaker dengan feedback
-  berbasis level FIFO [R7][R8]; itu bukan profil yang sedang dibangun.
-- Untuk mode adaptive, relasi antara laju host dan clock I2S baru bisa
-  diverifikasi saat streaming nyata. Tahap 3a memakai clock I2S lokal untuk
-  nada mandiri dan belum menguji sinkronisasi ke USB.
-- Contoh TinyUSB `uac2_speaker_fb` saat ini menampilkan UAC1 pada full-speed
-  dan UAC2 pada high-speed, serta hanya 16-bit. Dokumentasi driver menyatakan
-  dukungan UAC2 secara umum, tetapi contoh itu **bukan bukti** bahwa kombinasi
-  UAC2 full-speed, PCM24, semua rate, dan board ini sudah teruji [R7][R8].
-  Descriptor yang akan dipakai harus dibuktikan dengan enumerasi host sebelum
-  klaim dukungan dibuat.
+> Editor terakhir: Codex (GPT-6), 2026-12-18.
+
+- Implementasi tahap 3b saat ini menerima PCM24 packed stereo 44,1/48 kHz dan
+  mengirimnya ke PIO I2S. Audit source memastikan endpoint OUT menyatakan
+  Adaptive (`usb_descriptors.h`), sedangkan feedback endpoint dinonaktifkan di
+  `tusb_config.h`.
+- Log terbaru mencatat SET_CUR 44,1/48 kHz accepted dan telemetry `I2S rate`
+  sama dengan request. Ini membuktikan jalur software pada sesi log, bukan
+  frekuensi fisik clock.
+- Ring aplikasi turun sekitar 5-6 frame/detik pada kedua rate, walau counter
+  underrun masih nol selama segmen sekitar tiga menit. Temuan ini konsisten
+  dengan risiko drift; sumbernya (host, clock lokal, atau basis hitung) belum
+  terisolasi.
+- TinyUSB EP OUT software FIFO adalah 288 byte. Jalur driver menulis paket ke
+  FIFO lalu memanggil callback; callback aplikasi segera menguras paket ke ring
+  aplikasi 4096 frame. Karena update FIFO_COUNT dilakukan sebelum callback,
+  metode itu tidak mengamati tren ring jangka panjang pada arsitektur ini.
+- `i2s_tone.c` memakai divider nominal 48 kHz atau dither statis 44,1 kHz dan
+  tidak mengoreksi laju berdasarkan occupancy ring. Ini celah rate-matching yang
+  konsisten dengan tren log, tetapi belum membuktikan sumber clock fisiknya.
+- **Arah kandidat, belum dipilih:** koreksi laju lokal I2S berbasis occupancy
+  paling konsisten dengan endpoint Adaptive saat ini. Alternatif adalah
+  asynchronous sink dengan explicit feedback berbasis laju konsumsi/ring;
+  memerlukan desain endpoint/descriptor dan validasi host. Kedua jalur memerlukan
+  persetujuan sebelum perubahan firmware.
+- Prefill memberi headroom saat stream mulai; buffer lebih besar menahan jeda
+  host, tetapi tidak menghilangkan selisih laju menetap. Rekomendasi 50% dari
+  panduan Espressif merujuk FIFO UAC internal dan bukan otomatis ambang ring
+  aplikasi [R19]. Ambang idle 100 ms adalah heuristik, bukan kewajiban UAC.
+- Format feedback 16.16/10.14 harus diverifikasi untuk UAC2 full-speed, versi
+  TinyUSB yang benar-benar dipakai, descriptor, serta host sasaran. Jangan
+  menganggap pernyataan format/kompatibilitas lintas-OS dari catatan sekunder
+  sebagai fakta universal.
+
+> Editor terakhir: Codex (GPT-6), 2026-12-18.
 
 ### Paket PCM24 dan anggaran endpoint
 
@@ -266,6 +284,8 @@ ambang numerik tanpa datasheet board. 200/250 MHz berada di luar spesifikasi
 
 ## 6. Preset, OLED, dan usulan GPIO
 
+> Editor terakhir: Codex (GPT-6), 2026-12-18.
+
 Flash RP2350 eksternal perlu dibagi agar sektor preset tidak menimpa firmware.
 Pico SDK menyatakan erase per sektor 4096 byte dan program per halaman
 256 byte; operasi flash tidak aman bila core lain atau ISR masih mengeksekusi
@@ -276,7 +296,7 @@ terputus, dan simpan hanya atas perintah pengguna saat audio dihentikan atau
 di-mute. Ketahanan/wear dan atomicity harus diuji sebelum dipakai.
 
 OLED I2C beralamat 0x3C dan empat tombol berasal dari implementasi historis
-yang dirujuk dalam [oled_ui.h legacy](../reference/esp32/oled_ui.h#L6);
+`reference/esp32/oled_ui.h` (file tidak tersedia pada checkout saat ini);
 itu bukan bukti modul atau jalur board Pico sama. Board definition resmi SDK
 menetapkan default I2C1 SDA=GP6/SCL=GP7, UART0 TX/RX=GP0/GP1, SPI0 GP16-19,
 GP23 sebagai pin mode SMPS, serta GP29 sebagai ADC baterai [R3]. Gambar pinout
@@ -343,24 +363,25 @@ protokol lama dalam dokumen ini. Setiap spesifikasi baru harus ditinjau dan
 disetujui sebelum implementasi; hingga itu, format CDC yang berlaku tetap
 [PROTOCOL.md](./PROTOCOL.md).
 
-## 10. Tahap bring-up dan kriteria lolos
+## 10. Tahap kerja dan gerbang kelulusan
 
-Tahap 1/2 dan build nada uji tahap 3a telah dilakukan; tes hardware tahap 3a
-serta semua jalur audio berikut **belum terverifikasi atau belum dikerjakan**.
-Simpan log, commit, versi SDK/TinyUSB,
-descriptor, pin, alat ukur, dan hasil tes host/perangkat untuk setiap tahap.
+> Editor terakhir: Codex (GPT-6), 2026-12-18.
 
-| Tahap | Pekerjaan | Kriteria lolos sebelum lanjut |
+Log yang sudah diberikan pengguna dianalisis sebelum mengusulkan tes baru.
+Urutan berikut memperbarui roadmap lama; tiap gerbang harus memiliki bukti
+sesuai target dan tidak menyamakan build dengan uji perangkat.
+
+| Tahap | Pekerjaan | Gerbang sebelum lanjut |
 |---:|---|---|
-| 1 | Indikator + clock | Definisi board Pico SDK 2.3.1 tidak menetapkan LED bawaan [R3]; gunakan log UART atau satu GPIO bebas sebagai indikator dan konfirmasi pilihan pin melalui diagram board. Clock terukur sesuai konfigurasi dan reset konsisten. |
-| 2 | USB enumerasi UAC2 + CDC | Enumerasi berulang pada Windows tanpa error; host membaca descriptor dan interface alternate setting; CDC kirim/terima JSON sesuai protokol yang disetujui. |
-| 3a | Nada uji mandiri 48 kHz ke PCM5102A | BCK/LRCK/DIN terukur; kiri 1 kHz/kanan 2 kHz terdengar pada keluaran line-level; TXSTALL nol selama 10 menit; regresi USB tetap lulus. Belum diuji di perangkat. |
-| 3 | Audio 48 kHz passthrough ke PCM5102A | PCM24 stereo terbaca benar, BCK/LRCK/data terukur, tidak ada channel swap/bit shift, underrun/overrun nol pada tes durasi yang dicatat. |
-| 4 | DSP | Vektor PC dan perangkat cocok dalam toleransi yang ditentukan; smoothing/crossfade tidak menghasilkan click; worst-case waktu blok dan FIFO tercatat. |
-| 5 | CDC JSON + app Windows | State dan kontrol app konsisten setelah connect, perubahan OLED/preset, serta reconnect; test PID/VID dilakukan dengan nilai yang disetujui. |
-| 6 | OLED | I2C/address/tombol terverifikasi dari wiring aktual; UI tidak mengganggu audio; profil dan state host konsisten sesuai keputusan pengguna. |
-| 7 | 88.2/96 kHz | Descriptor, paket, feedback, PIO clock, dan batas DPRAM teruji; tidak ada error USB atau audio dalam tes panjang. |
-| 8 | HID volume | Host target merespons Consumer Control Volume Up/Down/Mute; press/release dan perilaku mute diuji pada tiap OS yang didukung. |
+| 1-3a | Bring-up, USB enumerasi, nada I2S 48 kHz | Hasil lama tetap berstatus laporan pengguna/build sebagaimana dicatat di `docs/HANDOVER.md`; wiring dan pengukuran fisik tetap dibatasi oleh bukti yang ada. |
+| 3b-a | Audit read-only mode sinkronisasi, endpoint feedback, alur FIFO/ring/I2S | Catat fakta source/descriptor dan batas bukti; tidak ada perubahan firmware pada tahap audit. |
+| 3b-b | Pilih dan implementasikan solusi rate-matching 44,1/48 kHz | Persetujuan pengguna untuk perubahan endpoint/descriptor atau timing I2S; satu perubahan kecil per langkah; build bersih dan hasil dapat diidentifikasi. |
+| 3b-c | Stabilitas audio tanpa DSP | Ring tidak terus bergerak ke kosong/penuh; log underrun/overrun, packet/gap, dan rate diperiksa pada durasi serta host yang disepakati. Kriteria durasi numerik belum ditetapkan. |
+| 4 | Lepas nada uji untuk mode produk; OLED dan empat tombol | UI tidak mengganggu audio; hindari kerja blocking pada jalur audio; fitur diuji dalam konfigurasi yang disepakati. |
+| 5 | Baseline audio/UI stabil ke `main` | Review, bukti gerbang sebelumnya, dan persetujuan pengguna. |
+| 6 | DSP biquad pada branch 44,1/48 kHz | Vektor PC/perangkat cocok dan worst-case beban/latensi diukur sebelum klaim mampu. |
+| 7 | Eksperimen branch 88,2/96 kHz | Descriptor, endpoint/buffer, bandwidth gabungan, I2S clock, feedback, SRAM, dan tes durasi dievaluasi; hitungan payload saja tidak cukup. |
+| 8 | HID volume, app/CDC v2, preset lanjutan | Riset endpoint/PID/host dan keputusan produk lebih dahulu. |
 
 ## 11. Risiko dan daftar tidak terverifikasi
 
@@ -392,6 +413,8 @@ descriptor, pin, alat ukur, dan hasil tes host/perangkat untuk setiap tahap.
    **tidak terverifikasi**.
 
 ## Sumber
+
+> Editor terakhir: Codex (GPT-6), 2026-12-18.
 
 - [R1] Raspberry Pi, [Pico SDK releases](https://github.com/raspberrypi/pico-sdk/releases),
   tag 2.3.1, 2026-09-04; termasuk catatan bahwa TinyUSB bawaan tidak diperbarui
@@ -456,10 +479,14 @@ descriptor, pin, alat ukur, dan hasil tes host/perangkat untuk setiap tahap.
 - [R18] Waveshare,
   [gambar detail/pinout RP2350-Plus](https://www.waveshare.com/img/devkit/RP2350-Plus/RP2350-Plus-details-inter.jpg),
   URL yang dikirim pengguna; dibuka dan dibaca secara visual pada 2026-12-07.
+- [R19] Espressif, [TinyUSB application guide: UAC feedback and pre-fill](https://docs.espressif.com/projects/esp-iot-solution/en/latest/usb/usb_overview/tinyusb_guide.html). FIFO half-level guidance refers to the UAC software FIFO; do not automatically apply to the application's audio ring.
+- [R20] TinyUSB, [Audio class documentation](https://docs.tinyusb.org/en/latest/reference/class/audio.html) and [UAC2 speaker feedback example](https://github.com/hathach/tinyusb/tree/master/examples/device/uac2_speaker_fb).
+- [R21] USB-IF, [USB Audio Class 2.0 specification, synchronization types](https://www.usb.org/sites/default/files/Audio2_with_Errata_and_ECN_through_Apr_2_2025.pdf).
+- [R22] [Pico 2 Vail Audio](https://github.com/DaleFarnsworth/rp2350keyer), RP2350 UAC2 48 kHz/I2S with async feedback; [pico-dac3](https://github.com/td2sk/pico-dac3) documents 44.1/48/88.2/96 kHz with explicit feedback but says RP2350 is build-tested only.
 - [L1] [KNOWLEDGE.md, bagian hipotesis/tes ulang](./KNOWLEDGE.md#L128).
-- [L2] [Referensi DSP ESP32](../reference/esp32/dsp_engine.c#L380) dan
-  [PROTOCOL.md, bagian implementasi lama](./PROTOCOL.md#L23); hanya bukti
-  historis, bukan desain implementasi RP2350.
+- [L2] `reference/esp32/dsp_engine.c` (file tidak tersedia pada checkout saat
+  ini) dan [PROTOCOL.md, bagian implementasi lama](./PROTOCOL.md#L23); hanya
+  bukti historis, bukan desain implementasi RP2350.
 - [L3] [KNOWLEDGE.md, butir 7-8](./KNOWLEDGE.md#L250); saran/risiko, belum diuji.
 - [L4] [KNOWLEDGE.md, temuan dan keputusan](./KNOWLEDGE.md#L215); arah pengguna
   dan mekanisme yang masih merupakan usulan asisten AI dipisahkan di sana.

@@ -208,6 +208,7 @@ def print_stats(records, deltas, rate_hz):
         ("ring_fill_min", "ring minimum"),
         ("ring_fill_max", "ring maksimum"),
         ("underruns", "underruns"),
+        ("feedback_ppm", "koreksi feedback (ppm)"),
         ("sof", "SOF"),
         ("iso_incomplete", "iso_incomplete"),
         ("rx_delta", "rx_delta"),

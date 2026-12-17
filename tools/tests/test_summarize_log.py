@@ -56,7 +56,7 @@ def make_log():
         )
         lines.append(
             f"usb_rx_bytes/s={frame_delta * 6} usb_frames_total={frames_total} "
-            f"usb_unexpected_pkt_sizes=0 overruns=0"
+            f"usb_unexpected_pkt_sizes=0 overruns=0 feedback_ppm=125"
         )
     return "\n".join(lines) + "\n"
 
@@ -127,6 +127,7 @@ class SummarizeLogTests(unittest.TestCase):
         for expected in (
             "rekaman: 200 detik/status",
             "frame/detik normal: 48000",
+            "koreksi feedback (ppm): 125..125",
             "firmware: test-build",
             ">=2 paket hilang: 1",
             "perkiraan drift ring:",
